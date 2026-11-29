@@ -4662,6 +4662,57 @@ setInterval(() => {
     renderStore();
 })();
 /* ===== END PRODUCT DETAILS ===== */    
+    /* ===== CLEAN VIDEO PLAYER (added block) ===== */
+(function () {
+    const raw = (u) => {
+        const s = String(u || '').trim();
+        const m = /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+?)(?:\?.*)?$/.exec(s);
+        return m ? `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}` : s;
+    };
+    const prev = window.openProductDetails;
+    window.openProductDetails = function (id) {
+        prev(id);
+        const p = state.products.find(x => x.id === id);
+        const v = p && raw(p.videoUrl);
+        const media = el('pd-media');
+        if (!v || !media) return;
+
+        media.innerHTML = `
+        <div class="relative w-full rounded-xl overflow-hidden" style="aspect-ratio:720/912;background:linear-gradient(135deg,#2b1055,#150824)">
+            <video id="pd-video" src="${esc(safeUrl(v))}" loop playsinline webkit-playsinline preload="auto"
+                disablepictureinpicture disableremoteplayback controlslist="nodownload nofullscreen noremoteplayback"
+                oncontextmenu="return false"
+                class="absolute inset-0 w-full h-full object-cover"
+                style="pointer-events:none;opacity:0;filter:blur(22px);transform:scale(1.08);transition:opacity 1s ease,filter 1.1s ease,transform 1.1s ease"></video>
+            <div id="pd-loader" class="absolute inset-0 flex items-center justify-center text-supercellGold text-2xl" style="background:rgba(43,16,85,.55);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);transition:opacity .8s ease">
+                <i class="fa-solid fa-spinner fa-spin"></i>
+            </div>
+        </div>`;
+
+        const vid = el('pd-video');
+        const loader = el('pd-loader');
+        let shown = false;
+        const reveal = () => {
+            if (shown) return;
+            shown = true;
+            vid.style.opacity = '1';
+            vid.style.filter = 'blur(0)';
+            vid.style.transform = 'scale(1)';
+            loader.style.opacity = '0';
+            setTimeout(() => loader.remove(), 850);
+        };
+        vid.addEventListener('canplaythrough', reveal);
+        vid.addEventListener('loadeddata', () => setTimeout(reveal, 2500));
+        vid.addEventListener('canplay', () => {
+            vid.muted = false;
+            vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
+        }, { once: true });
+        vid.addEventListener('error', () => {
+            loader.innerHTML = '<span class="text-xs text-gray-300">تعذر تحميل الفيديو.</span>';
+        });
+    };
+})();
+/* ===== END CLEAN VIDEO PLAYER ===== */
 renderAnnouncement();
 renderWeeklyEvent();
 renderEventBar();
