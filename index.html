@@ -4724,6 +4724,33 @@ window.renderHeaderLogo = function () {
     box.innerHTML = `<img src="${esc(url)}" alt="SAVO XP" class="h-36 md:h-44 w-auto object-contain" style="opacity:0;transition:opacity .6s ease" onload="this.style.opacity=1" onerror="this.style.display='none'">`;
 };
 /* ===== END LOGO ===== */
+    /* ===== PRODUCT IMAGE STYLE (added block) ===== */
+(function () {
+    const css = document.createElement('style');
+    css.textContent = `
+    .prod-glow-wrap{position:relative;width:100%;aspect-ratio:1/1;display:flex;align-items:center;justify-content:center}
+    .prod-glow-wrap::before{content:'';position:absolute;inset:8%;border-radius:50%;background:radial-gradient(circle,rgba(255,215,0,.30) 0%,rgba(0,229,255,.12) 52%,transparent 72%);filter:blur(10px);transition:transform .3s ease,opacity .3s ease;opacity:.85}
+    .prod-glow-wrap::after{content:'';position:absolute;bottom:4%;left:20%;right:20%;height:9%;border-radius:50%;background:radial-gradient(ellipse,rgba(0,0,0,.6),transparent 70%)}
+    .prod-img{position:relative;z-index:1;width:86%;height:86%;object-fit:contain;filter:drop-shadow(0 8px 10px rgba(0,0,0,.5));transition:transform .3s cubic-bezier(.22,1,.36,1)}
+    .panel-card:hover .prod-img{transform:scale(1.08) translateY(-3px)}
+    .panel-card:hover .prod-glow-wrap::before{transform:scale(1.15);opacity:1}`;
+    document.head.appendChild(css);
+
+    const prevStore = window.renderStore;
+    window.renderStore = function () {
+        prevStore();
+        document.querySelectorAll('#products-grid img[loading="lazy"]').forEach(img => {
+            if (img.parentElement.classList.contains('prod-glow-wrap')) return;
+            const wrap = document.createElement('div');
+            wrap.className = 'prod-glow-wrap';
+            img.parentElement.insertBefore(wrap, img);
+            wrap.appendChild(img);
+            img.className = 'prod-img';
+        });
+    };
+    renderStore();
+})();
+/* ===== END PRODUCT IMAGE STYLE ===== */
 renderAnnouncement();
 renderWeeklyEvent();
 renderEventBar();
