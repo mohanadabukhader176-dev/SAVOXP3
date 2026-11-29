@@ -4190,7 +4190,278 @@ setInterval(() => {
     const dm = el('daily-jewel-modal');
     if (dm && !dm.classList.contains('hidden')) refreshDailyModal();
 }, 1000);
+/* ===== AVATARS + PRO GOLD NAME (added block) ===== */
+(function () {
+    const css = document.createElement('style');
+    css.textContent = `@keyframes goldFlow{0%{background-position:0% 50%}100%{background-position:200% 50%}}
+    .pro-name-gold{background:linear-gradient(90deg,#b8860b,#FFD700,#FFF8C6,#FFD700,#b8860b);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent!important;-webkit-text-fill-color:transparent;animation:goldFlow 3s linear infinite;filter:drop-shadow(0 0 6px rgba(255,215,0,.45))}`;
+    document.head.appendChild(css);
 
+    const AV_DEFAULTS = [['a1','free',0],['a2','free',0],['a3','free',0],['a4','paid',40],['a5','paid',50],['a6','paid',60],['a7','paid',70],['a8','paid',80],['a9','paid',90],['a10','paid',100]];
+    const TYPE_LABEL = { free: 'مجانية', paid: 'بجواهر', pro: 'PRO' };
+    const avNum = (id) => Number(String(id).replace(/\D/g, '')) || 0;
+    const avHash = (s) => { let h = 0; for (const c of String(s || '')) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
+    const avList = () => Object.entries(state.settings.avatarList || {})
+        .filter(([k, v]) => v && String(v.url || '').trim())
+        .map(([id, v]) => ({ id, url: String(v.url).trim(), type: v.type || 'free', price: Number(v.price) || 0 }))
+        .sort((a, b) => avNum(a.id) - avNum(b.id));
+    const avFind = (id) => avList().find(a => a.id === id);
+    const owns = (u, id) => !!(u && u.ownedAvatars && u.ownedAvatars[id]);
+    const canUse = (u, it) => it.type === 'free' || owns(u, it.id);
+
+    function userAvatarSrc(u) {
+        if (!u) return '';
+        if (u.avatarId) {
+            const it = avFind(u.avatarId);
+            if (it && canUse(u, it)) return it.url;
+            return u.avatar || '';
+        }
+        const f = avList().filter(a => a.type === 'free');
+        if (f.length) return f[avHash(u.email) % f.length].url;
+        return u.avatar || '';
+    }
+    const avImg = (src, cls) => src ? `<img src="${esc(src)}" alt="" class="${cls || 'w-full h-full object-cover'}" onerror="this.style.visibility='hidden'">` : '<i class="fa-solid fa-crown"></i>';
+
+    /* توزيع متوازن + تثبيت الصورة للمتابع الجديد */
+    let assigning = false;
+    async function ensureAvatar() {
+        const u = state.currentUser;
+        if (!u || u.avatarId || assigning || !usersLoaded) return;
+        const free = avList().filter(a => a.type === 'free');
+        if (!free.length) return;
+        assigning = true;
+        try {
+            const counts = {};
+            free.forEach(f => counts[f.id] = 0);
+            Object.values(state.usersMap || {}).forEach(x => { if (x && counts[x.avatarId] !== undefined) counts[x.avatarId]++; });
+            const min = Math.min(...Object.values(counts));
+            const pool = free.filter(f => counts[f.id] === min);
+            const pick = pool[Math.floor(Math.random() * pool.length)].id;
+            await runTransaction(ref(db, 'users/' + dbKeyOf(u.email) + '/avatarId'), (cur) => cur || pick);
+        } catch (e) {}
+        finally { assigning = false; }
+    }
+
+    /* الهيدر + الاسم الذهبي */
+    const origProfile = window.renderUserProfile;
+    window.renderUserProfile = function () {
+        origProfile();
+        const u = state.currentUser;
+        if (!u) return;
+        ensureAvatar();
+        el('header-avatar-btn').innerHTML = avImg(userAvatarSrc(u));
+        const pro = hasProAccess(u);
+        ['header-user-name', 'menu-name'].forEach(id => { const n = el(id); if (n) n.classList.toggle('pro-name-gold', pro); });
+    };
+
+    /* القائمة + النافذة */
+    const editBtn = document.querySelector('#user-menu button[onclick="menuAction(\'edit\')"]');
+    if (editBtn) editBtn.insertAdjacentHTML('afterend', `<button class="menu-item" onclick="menuAction('avatar')"><i class="fa-solid fa-image-portrait"></i> الصورة الشخصية</button>`);
+    const origMenu = window.menuAction;
+    window.menuAction = function (a) {
+        if (a === 'avatar') { closeUserMenu(); openAvatarModal(); } else origMenu(a);
+    };
+    document.body.insertAdjacentHTML('beforeend', `
+    <div id="avatar-modal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 hidden">
+        <div class="panel-card w-full max-w-sm p-4 flex flex-col gap-3 max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-supercellCardBorder pb-2">
+                <h3 class="font-black text-sm text-supercellGold"><i class="fa-solid fa-image-portrait ml-1"></i> الصورة الشخصية</h3>
+                <button onclick="closeAvatarModal()" class="text-gray-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="avatar-grid" class="grid grid-cols-4 gap-2"></div>
+        </div>
+    </div>`);
+
+    window.openAvatarModal = function () {
+        if (!state.currentUser) return;
+        renderAvatarModal();
+        el('avatar-modal').classList.remove('hidden');
+    };
+    window.closeAvatarModal = () => el('avatar-modal').classList.add('hidden');
+
+    function renderAvatarModal() {
+        const u = state.currentUser;
+        const grid = el('avatar-grid');
+        if (!u || !grid) return;
+        const pro = hasProAccess(u);
+        const curSrc = userAvatarSrc(u);
+        const list = avList();
+        grid.innerHTML = list.length ? list.map(it => {
+            const isCur = u.avatarId === it.id || (!u.avatarId && it.url === curSrc);
+            let tag, act, dim = false;
+            if (it.type === 'free') { tag = 'مجانية'; act = `pickAvatar('${it.id}')`; }
+            else if (it.type === 'pro') {
+                if (pro || owns(u, it.id)) { tag = '👑 PRO'; act = `pickAvatar('${it.id}')`; }
+                else { tag = '🔒 PRO'; act = `showToast('هذه الصورة لمشتركي PRO فقط 👑','error')`; dim = true; }
+            } else {
+                if (owns(u, it.id)) { tag = 'مملوكة'; act = `pickAvatar('${it.id}')`; }
+                else { tag = '💎 ' + it.price; act = `buyAvatar('${it.id}')`; dim = true; }
+            }
+            return `<button onclick="${act}" class="flex flex-col items-center gap-1 p-1.5 rounded-xl border-2 ${isCur ? 'border-supercellGold bg-supercellGold/15' : 'border-supercellCardBorder bg-black/40'}">
+                <img src="${esc(it.url)}" alt="" class="w-14 h-14 rounded-full object-cover ${dim ? 'opacity-50' : ''}" onerror="this.style.visibility='hidden'">
+                <span class="text-[10px] font-black ${isCur ? 'text-supercellGold' : 'text-supercellBlue'}">${isCur ? 'الحالية' : tag}</span>
+            </button>`;
+        }).join('') : `<div class="col-span-4 text-center py-6 text-gray-400 text-xs">لا توجد صور متاحة حالياً.</div>`;
+    }
+
+    window.pickAvatar = async function (id) {
+        const u = state.currentUser;
+        const it = avFind(id);
+        if (!u || !it) return;
+        const patch = { avatarId: id };
+        if (it.type === 'pro') {
+            if (!hasProAccess(u) && !owns(u, id)) { showToast('هذه الصورة لمشتركي PRO فقط 👑', 'error'); return; }
+            patch['ownedAvatars/' + id] = true;
+        } else if (!canUse(u, it)) { showToast('اشترِ هذه الصورة أولاً.', 'error'); return; }
+        try {
+            await update(ref(db, 'users/' + dbKeyOf(u.email)), patch);
+            u.avatarId = id;
+            if (it.type === 'pro') { u.ownedAvatars = u.ownedAvatars || {}; u.ownedAvatars[id] = true; }
+            renderUserProfile();
+            renderAvatarModal();
+            showToast('تم تغيير صورتك الشخصية ✅');
+        } catch (e) { showToast('تعذر تغيير الصورة، حاول مرة أخرى.', 'error'); }
+    };
+
+    let buyingAvatar = false;
+    window.buyAvatar = async function (id) {
+        const u = state.currentUser;
+        const it = avFind(id);
+        if (!u || !it || buyingAvatar) return;
+        if ((u.xp || 0) < it.price) { showToast('رصيدك من الجواهر لا يكفي.', 'error'); return; }
+        if (!confirm(`شراء هذه الصورة مقابل ${it.price} جوهرة؟`)) return;
+        buyingAvatar = true;
+        let out = 'ok';
+        try {
+            await runTransaction(ref(db, 'users/' + dbKeyOf(u.email)), (cur) => {
+                if (!cur) { out = 'err'; return cur; }
+                if (cur.ownedAvatars && cur.ownedAvatars[id]) { out = 'own'; return cur; }
+                if ((cur.xp || 0) < it.price) { out = 'poor'; return cur; }
+                cur.xp = cur.xp - it.price;
+                cur.ownedAvatars = cur.ownedAvatars || {};
+                cur.ownedAvatars[id] = true;
+                cur.avatarId = id;
+                cur.earningsHistory = cur.earningsHistory || [];
+                const d = new Date();
+                cur.earningsHistory.push({
+                    source: 'شراء صورة شخصية',
+                    reward: -it.price,
+                    timestamp: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+                });
+                return cur;
+            });
+            if (out === 'ok') { launchConfetti(); showToast('تم شراء الصورة وتفعيلها 🎉'); }
+            else if (out === 'poor') showToast('رصيدك من الجواهر لا يكفي.', 'error');
+            else if (out === 'own') showToast('تملك هذه الصورة مسبقاً.', 'error');
+            else showToast('تعذر إتمام العملية.', 'error');
+        } catch (e) { showToast('تعذر إتمام العملية، حاول مرة أخرى.', 'error'); }
+        finally { buyingAvatar = false; setTimeout(renderAvatarModal, 300); }
+    };
+
+    /* لوحة الأدمن: إدارة الصور */
+    const saveBtn = document.querySelector('#atab-settings button[onclick="saveAdminSettings()"]');
+    if (saveBtn) saveBtn.insertAdjacentHTML('beforebegin', '<div id="admin-avatars-box" class="flex flex-col gap-2 pt-2 border-t border-supercellCardBorder"></div>');
+
+    let avDraft = null;
+    function avDraftInit() {
+        const l = state.settings.avatarList;
+        if (l && Object.keys(l).length) {
+            avDraft = Object.entries(l).sort((a, b) => avNum(a[0]) - avNum(b[0]))
+                .map(([id, v]) => ({ id, url: v.url || '', type: v.type || 'free', price: Number(v.price) || 0 }));
+        } else {
+            avDraft = AV_DEFAULTS.map(([id, type, price]) => ({ id, url: '', type, price }));
+        }
+    }
+    function avSyncDraft() {
+        if (!avDraft) return;
+        avDraft.forEach(r => {
+            const u = el('avd-url-' + r.id);
+            if (u) { r.url = u.value.trim(); r.type = el('avd-type-' + r.id).value; r.price = Number(el('avd-price-' + r.id).value) || 0; }
+        });
+    }
+    window.renderAvatarAdminBox = function () {
+        const box = el('admin-avatars-box');
+        if (!box) return;
+        if (!avDraft) avDraftInit();
+        box.innerHTML = `
+            <h5 class="font-black text-[11px] text-supercellGold">صور الحسابات (روابط GitHub)</h5>
+            <p class="text-[10px] text-gray-400 leading-relaxed">المجانية بتتوزع بالتساوي على المتابعين الجدد ويقدرون يبدلوا بينها. صور PRO بتبقى للمشترك اللي اختارها. الخانة الفارغة بتنخفي.</p>
+            ${avDraft.map((r, i) => `
+            <div class="flex items-center gap-1.5 bg-black/40 border border-supercellCardBorder p-1.5 rounded">
+                <span class="text-[10px] text-gray-400 w-4 shrink-0 text-center">${i + 1}</span>
+                <img src="${esc(r.url)}" alt="" class="w-8 h-8 rounded-full object-cover bg-black/50 shrink-0" onerror="this.style.visibility='hidden'">
+                <input type="text" id="avd-url-${esc(r.id)}" dir="ltr" value="${esc(r.url)}" placeholder="رابط الصورة" class="flex-1 min-w-0 bg-black/60 border border-supercellCardBorder rounded px-2 py-1 text-[11px] text-white">
+                <select id="avd-type-${esc(r.id)}" onchange="avTypeChange('${esc(r.id)}')" class="bg-black/60 border border-supercellCardBorder rounded px-1 py-1 text-[11px] text-white">
+                    ${Object.entries(TYPE_LABEL).map(([k, l]) => `<option value="${k}" ${r.type === k ? 'selected' : ''}>${l}</option>`).join('')}
+                </select>
+                <input type="number" id="avd-price-${esc(r.id)}" value="${r.price || ''}" placeholder="سعر" class="w-14 bg-black/60 border border-supercellCardBorder rounded px-1 py-1 text-[11px] text-white ${r.type === 'paid' ? '' : 'hidden'}">
+                <button onclick="avAdminDel('${esc(r.id)}')" class="text-red-400 hover:text-red-300 shrink-0"><i class="fa-solid fa-trash"></i></button>
+            </div>`).join('')}
+            <div class="flex gap-2">
+                <button onclick="avAdminAdd()" class="flex-1 btn-blue py-2 rounded text-black font-black text-xs"><i class="fa-solid fa-plus ml-1"></i> إضافة صورة جديدة</button>
+                <button onclick="avAdminSave()" class="flex-1 btn-gold py-2 rounded text-black font-black text-xs">حفظ الصور</button>
+            </div>`;
+    };
+    window.avTypeChange = () => { avSyncDraft(); renderAvatarAdminBox(); };
+    window.avAdminAdd = () => { avSyncDraft(); avDraft.push({ id: 'a' + Date.now(), url: '', type: 'free', price: 0 }); renderAvatarAdminBox(); };
+    window.avAdminDel = (id) => { avSyncDraft(); avDraft = avDraft.filter(r => r.id !== id); renderAvatarAdminBox(); };
+    window.avAdminSave = function () {
+        avSyncDraft();
+        const obj = {};
+        for (const r of avDraft) {
+            if (r.url && r.type === 'paid' && r.price <= 0) { showToast('حدد سعراً للصور التي نوعها «بجواهر».', 'error'); return; }
+            obj[r.id] = { url: r.url, type: r.type, price: r.type === 'paid' ? r.price : 0 };
+        }
+        if (!Object.keys(obj).length) obj.a1 = { url: '', type: 'free', price: 0 };
+        set(ref(db, 'settings/avatarList'), obj)
+            .then(() => showToast('تم حفظ صور الحسابات!'))
+            .catch(() => showToast('حدث خطأ أثناء الحفظ.', 'error'));
+    };
+
+    const origSwitchTab = window.switchTab;
+    window.switchTab = function (t) {
+        origSwitchTab(t);
+        if (t === 'admin' && isAdminUser()) { avDraft = null; renderAvatarAdminBox(); }
+    };
+
+    /* المتصدرين */
+    const origLb = window.renderLeaderboard;
+    window.renderLeaderboard = function () {
+        origLb();
+        const ranked = Object.values(state.usersMap || {}).filter(u => u && !isAdminUser(u) && (u.xp || 0) > 0).sort((a, b) => (b.xp || 0) - (a.xp || 0));
+        const top = ranked.slice(0, 3);
+        const order = [1, 0, 2].filter(i => top[i]);
+        document.querySelectorAll('#leaderboard-list .podium-col').forEach((col, k) => {
+            const u = top[order[k]];
+            if (!u) return;
+            if (col.children[0]) col.children[0].innerHTML = avImg(userAvatarSrc(u));
+            if (col.children[1]) col.children[1].classList.toggle('pro-name-gold', hasProAccess(u));
+        });
+    };
+
+    /* قائمة المتابعين + تفاصيل المتابع (الأدمن) */
+    const origAdminUsers = window.renderAdminUsers;
+    window.renderAdminUsers = function () {
+        origAdminUsers();
+        document.querySelectorAll('#admin-users-list button[onclick^="openCustomPointsModal"]').forEach(btn => {
+            const m = /'([^']+)'/.exec(btn.getAttribute('onclick') || '');
+            const u = m && state.usersMap[m[1]];
+            const h5 = btn.parentElement && btn.parentElement.querySelector('h5');
+            if (u && h5) h5.insertAdjacentHTML('afterbegin', `<img src="${esc(userAvatarSrc(u))}" alt="" class="inline-block w-5 h-5 rounded-full object-cover align-middle ml-1" onerror="this.style.display='none'">`);
+        });
+    };
+    const origDetails = window.openCustomPointsModal;
+    window.openCustomPointsModal = function (key) {
+        origDetails(key);
+        const u = state.usersMap[key];
+        const box = el('ud-avatar');
+        if (u && box) box.innerHTML = avImg(userAvatarSrc(u));
+    };
+
+    /* تحديث الواجهة بعد وصول إعدادات الصور */
+    setTimeout(() => { if (state.currentUser) renderUserProfile(); }, 1500);
+})();
+/* ===== END AVATARS ===== */
 renderAnnouncement();
 renderWeeklyEvent();
 renderEventBar();
