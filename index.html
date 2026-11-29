@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+٣<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="UTF-8">
@@ -5039,6 +5039,27 @@ window.renderHeaderLogo = function () {
     add();
 })();
 /* ===== END SAVO PRO EXTRA ===== */
+    /* ===== SMART LINKS PASTE (added block) ===== */
+(function () {
+    const field = el('prod-links');
+    field.addEventListener('paste', (e) => {
+        const text = e.clipboardData.getData('text');
+        const found = [...text.matchAll(/https?:\/\/\S+/g)];
+        if (!found.length) return;
+        e.preventDefault();
+        const links = field.value.split('\n').map(l => l.trim()).filter(Boolean);
+        let added = 0, no = 0, repeated = 0;
+        found.forEach(m => {
+            const after = text.slice(m.index + m[0].length);
+            if (/^\s*No\b/i.test(after)) no++;
+            else if (links.includes(m[0])) repeated++;
+            else { links.push(m[0]); added++; }
+        });
+        field.value = links.join('\n');
+        showToast(`انضاف ${added} رابط • انشال ${no} (No) • مكرر ${repeated}`);
+    });
+})();
+/* ===== END SMART LINKS PASTE ===== */
 renderAnnouncement();
 renderWeeklyEvent();
 renderEventBar();
