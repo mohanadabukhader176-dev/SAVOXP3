@@ -4845,6 +4845,200 @@ window.renderHeaderLogo = function () {
     };
 })();
 /* ===== END MOBILE NAV ===== */
+    /* ===== SAVO V2 (added block) ===== */
+(function () {
+    const css = document.createElement('style');
+    css.textContent = `
+    @media (max-width: 767px) {
+        body { padding-bottom: 0; }
+        .savo-bottom-nav { position: static; border-radius: 16px !important; border-width: 1px !important; margin: 10px 12px 0; padding: 6px !important; box-shadow: none !important; }
+        .savo-bottom-nav .nav-pill-btn { flex-direction: row; gap: 7px; font-size: 13px; padding: 10px; }
+        .savo-bottom-nav .nav-pill-btn i { font-size: 15px; }
+    }
+    #pro-cr-stats-body div.h-full { transition-duration: 1.5s !important; }
+    .sv-ring { width: 140px; height: 140px; transform: rotate(-90deg); }
+    .sv-ring circle { fill: none; stroke-width: 11; }
+    .sv-ring .fg { stroke: #10b981; stroke-linecap: round; transition: stroke-dashoffset 3s cubic-bezier(.22,1,.36,1); }`;
+    document.head.appendChild(css);
+
+    /* الشريط فوق، تحت العنوان مباشرة */
+    const bar = el('tabs-container').parentElement;
+    const head = document.querySelector('header');
+    if (head) head.after(bar);
+
+    /* ===== السيزون: يبدأ أول اثنين من كل شهر ===== */
+    const firstMonday = (y, m) => {
+        const d = new Date(Date.UTC(y, m, 1, 9));
+        d.setUTCDate(1 + (8 - d.getUTCDay()) % 7);
+        return d;
+    };
+    const season = () => {
+        const now = serverNow();
+        const t = new Date(now);
+        let y = t.getUTCFullYear(), m = t.getUTCMonth();
+        if (now < firstMonday(y, m).getTime()) m -= 1;
+        const start = firstMonday(y, m);
+        const end = firstMonday(y, m + 1).getTime();
+        const number = 89 + (start.getUTCFullYear() - 2026) * 12 + (start.getUTCMonth() - 10);
+        return { number, end, daysLeft: Math.max(1, Math.ceil((end - now) / 86400000)) };
+    };
+    getSeasonEndTimestamp = () => season().end;
+    getSeasonTimingInfo = () => {
+        const s = season();
+        return { text: `باقي ${s.daysLeft} يوم لنهاية السيزون`, daysLeft: s.daysLeft, status: 'active' };
+    };
+    hasProAccess = (user = state.currentUser) => {
+        if (!user) return false;
+        if (isAdminUser(user) || user.proPermanent) return true;
+        return Number(user.proSeason) === Number(state.settings.seasonNumber || 1)
+            && Number(user.proExpiresAt || 0) > serverNow();
+    };
+
+    /* ===== تحميل أسرع: طلبين بنفس الوقت + حفظ آخر بيانات ===== */
+    const pending = {};
+    const stored = (tag) => { try { return JSON.parse(localStorage.getItem('savo_cr_' + tag)); } catch (e) { return null; } };
+    const download = (tag) => pending[tag] || (pending[tag] = Promise.all([verifyAndFetchCrPlayer(tag), fetchCrBattles(tag)])
+        .then(([res, battles]) => {
+            if (!res.ok) return res;
+            state.crCache[tag] = { data: res.data, battles, fetchedAt: Date.now() };
+            try { localStorage.setItem('savo_cr_' + tag, JSON.stringify(state.crCache[tag])); } catch (e) {}
+            return res;
+        })
+        .finally(() => { delete pending[tag]; }));
+
+    const prevLoad = window.loadProCrStats;
+    window.loadProCrStats = async function (tag, force = false) {
+        const cached = state.crCache[tag] || stored(tag);
+        if (!force && cached && cached.data) {
+            const old = Date.now() - (cached.fetchedAt || 0) > 120000;
+            state.crCache[tag] = { ...cached, fetchedAt: Date.now() };
+            await prevLoad(tag, false);
+            if (old) download(tag).then(r => { if (r.ok) prevLoad(tag, false); });
+            return;
+        }
+        const res = await download(tag);
+        if (res.ok) return prevLoad(tag, false);
+        const body = el('pro-cr-stats-body');
+        if (body) body.innerHTML = `<div class="text-red-400 text-xs py-3">${esc(res.error)}</div>`;
+    };
+
+    /* ===== النسخة المجانية ===== */
+    let shown = '';
+    const tile = (label, value) => `<div class="bg-black/40 border border-supercellCardBorder rounded-xl p-3 text-center">
+        <div class="text-[11px] text-gray-300">${label}</div><div class="font-black text-sm text-white mt-1">${esc(value)}</div></div>`;
+
+    function drawFree(box, tag, player) {
+        const wins = Number(player.wins || 0), losses = Number(player.losses || 0);
+        const rate = wins + losses ? Math.round(wins / (wins + losses) * 100) : 0;
+        const key = [tag, player.trophies, rate, player.clan && player.clan.name, player.arena && player.arena.name].join('|');
+        if (key === shown && el('sv-free')) return;
+        shown = key;
+        const len = 2 * Math.PI * 60;
+        box.innerHTML = `
+        <div id="sv-free" class="flex flex-col gap-3 animate-box-in">
+            <div class="panel-card p-4 flex flex-col items-center gap-3">
+                <div class="text-center">
+                    <h4 class="font-black text-base text-white">${esc(player.name)}</h4>
+                    <span class="text-xs text-supercellBlue font-bold" dir="ltr">${esc('#' + tag)}</span>
+                </div>
+                <div class="relative">
+                    <svg class="sv-ring" viewBox="0 0 140 140">
+                        <circle cx="70" cy="70" r="60" stroke="rgba(244,63,94,.35)"/>
+                        <circle class="fg" cx="70" cy="70" r="60" stroke-dasharray="${len}" stroke-dashoffset="${len}"/>
+                    </svg>
+                    <div class="absolute inset-0 flex flex-col items-center justify-center">
+                        <span class="font-black text-2xl text-white">${rate}%</span>
+                        <span class="text-[11px] text-gray-300">معدل الفوز</span>
+                    </div>
+                </div>
+                <div class="grid grid-cols-3 gap-2 w-full">
+                    ${tile('🏆 الكؤوس', Number(player.trophies || 0).toLocaleString())}
+                    ${tile('🛡️ الكلان', (player.clan && player.clan.name) || 'بدون كلان')}
+                    ${tile('🏟️ الساحة', (player.arena && player.arena.name) || '-')}
+                </div>
+            </div>
+            <div class="pro-card p-4 flex flex-col gap-2 text-xs">
+                <h5 class="font-black text-sm text-supercellGold text-center">للمزيد من التفاصيل فعّل PRO 👑</h5>
+                <div>🔒 سجل المعارك الخاص فيك</div>
+                <div>🔒 أفضل التشكيلات بالموسم الحالي</div>
+                <div>🔒 البطاقات الماكس والبطاقات اللي لازم تمكسها</div>
+                <div>✨ اسمك باللون الذهبي</div>
+                <div>🖼️ صور شخصية حصرية</div>
+                <button onclick="openProBuyModal()" class="btn-gold w-full py-3 rounded-xl text-black font-black text-sm mt-1">تفعيل PRO</button>
+            </div>
+        </div>`;
+        const ring = box.querySelector('.sv-ring .fg');
+        ring.getBoundingClientRect();
+        setTimeout(() => { ring.style.strokeDashoffset = len * (1 - rate / 100); }, 60);
+    }
+
+    const prevPro = window.renderProSection;
+    window.renderProSection = function () {
+        const s = season();
+        const u = state.currentUser;
+        const tag = u && (u.game || 'cr') === 'cr' ? normalizeTag(u.tag) : '';
+        if (!tag || hasProAccess(u)) { shown = ''; prevPro(); }
+        else {
+            const box = el('pro-content');
+            const cached = state.crCache[tag] || stored(tag);
+            if (cached && cached.data) drawFree(box, tag, cached.data);
+            else { shown = ''; box.innerHTML = '<div class="panel-card p-6 text-center text-supercellGold text-xl"><i class="fa-solid fa-spinner fa-spin"></i></div>'; }
+            if (!cached || !cached.data || Date.now() - (cached.fetchedAt || 0) > 120000) {
+                download(tag).then(r => {
+                    const now = state.currentUser;
+                    if (!now || normalizeTag(now.tag) !== tag || hasProAccess(now)) return;
+                    if (r.ok) drawFree(box, tag, r.data);
+                    else if (!cached) box.innerHTML = `<div class="panel-card p-4 text-center text-red-400 text-xs">${esc(r.error)}</div>`;
+                });
+            }
+        }
+        const badge = el('pro-season-badge'), count = el('pro-season-countdown');
+        if (badge) badge.innerText = `السيزون #${s.number}`;
+        if (count) count.innerText = hasProAccess(u) && u && !u.proPermanent && !isAdminUser(u)
+            ? `باقي ${s.daysLeft} يوم لنهاية السيزون واشتراكك`
+            : `باقي ${s.daysLeft} يوم لنهاية السيزون`;
+    };
+})();
+/* ===== END SAVO V2 ===== */
+/* ===== SAVO PRO EXTRA (added block) ===== */
+(function () {
+    const box = el('pro-content');
+    const add = () => {
+        const body = el('pro-cr-stats-body');
+        if (!body || el('sv-extra') || !body.querySelector('button[onclick^="setProSubTab"]')) return;
+        if ((state.proSubTab || 'overview') !== 'overview') return;
+        const u = state.currentUser;
+        const tag = normalizeTag((u && u.tag) || (isAdminUser() ? DEFAULT_CR_TAG : ''));
+        const p = state.crCache[tag] && state.crCache[tag].data;
+        if (!p) return;
+
+        const wins = Number(p.wins || 0);
+        const crownRate = wins ? Math.round(Number(p.threeCrownWins || 0) / wins * 100) : 0;
+        const left = (c) => Number(c.maxLevel) - Number(c.level);
+        const near = (p.cards || []).filter(c => left(c) > 0)
+            .sort((a, b) => left(a) - left(b) || getCardDisplayLevel(b) - getCardDisplayLevel(a))
+            .slice(0, 8);
+        const tile = (label, value) => `<div class="bg-black/40 border border-supercellCardBorder rounded-xl p-3 text-center">
+            <div class="text-[11px] text-gray-300">${label}</div><div class="font-black text-sm text-white mt-1">${value}</div></div>`;
+
+        body.firstElementChild.insertAdjacentHTML('beforeend', `
+        <div id="sv-extra" class="panel-card p-3.5 flex flex-col gap-3 text-right">
+            <div class="grid grid-cols-2 gap-2">
+                ${tile('🏆 أعلى كؤوس وصلتها', Number(p.bestTrophies || 0).toLocaleString())}
+                ${tile('👑 انتصارات التلات تيجان', crownRate + '%')}
+            </div>
+            <h5 class="font-black text-xs text-supercellGold">أقرب البطاقات للماكس</h5>
+            ${near.length ? `<div class="grid grid-cols-4 gap-2">${near.map(c => `
+                <div class="cr-card-slot flex flex-col items-center">
+                    <img src="${esc((c.iconUrls && c.iconUrls.medium) || '')}" alt="${esc(c.name)}" class="w-11 h-13 object-contain" loading="lazy">
+                    <span class="text-[10px] text-supercellBlue font-bold">باقي ${left(c)}</span>
+                </div>`).join('')}</div>` : '<div class="text-xs text-gray-300 text-center">كل بطاقاتك ماكس 👑</div>'}
+        </div>`);
+    };
+    new MutationObserver(add).observe(box, { childList: true, subtree: true });
+    add();
+})();
+/* ===== END SAVO PRO EXTRA ===== */
 renderAnnouncement();
 renderWeeklyEvent();
 renderEventBar();
