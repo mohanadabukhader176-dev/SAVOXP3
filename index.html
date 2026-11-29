@@ -4462,6 +4462,206 @@ setInterval(() => {
     setTimeout(() => { if (state.currentUser) renderUserProfile(); }, 1500);
 })();
 /* ===== END AVATARS ===== */
+/* ===== PRODUCT DETAILS + ANIMATIONS (added block) ===== */
+(function () {
+    const css = document.createElement('style');
+    css.textContent = `#header-pro-badge,#menu-pro-pill{display:none!important}`;
+    document.head.appendChild(css);
+
+    /* تحويل رابط GitHub العادي لرابط مباشر يشتغل بالفيديو */
+    const avRaw = (u) => {
+        const s = String(u || '').trim();
+        const m = /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+?)(?:\?.*)?$/.exec(s);
+        return m ? `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}` : s;
+    };
+
+    /* تسمية تبويب وقائمة البرو */
+    const tabSpan = document.querySelector('#tab-btn-pro span');
+    if (tabSpan) tabSpan.textContent = 'تفاصيل حسابي';
+    const menuPro = document.querySelector('#user-menu button[onclick="menuAction(\'pro\')"]');
+    if (menuPro) menuPro.innerHTML = '<i class="fa-solid fa-crown"></i> تفاصيل حسابي';
+    const proTitle = document.querySelector('#tab-pro h3');
+    if (proTitle) proTitle.innerHTML = '<i class="fa-solid fa-crown"></i> تفاصيل حسابي';
+
+    /* نافذة تفاصيل المنتج */
+    document.body.insertAdjacentHTML('beforeend', `
+    <div id="product-details-modal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 hidden">
+        <div class="panel-card w-full max-w-sm p-4 flex flex-col gap-3 max-h-[92vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-supercellCardBorder pb-2 gap-2">
+                <h3 id="pd-title" class="font-black text-sm text-supercellGold truncate"></h3>
+                <button onclick="closeProductDetails()" class="text-gray-400 hover:text-white shrink-0"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="pd-media"></div>
+            <p id="pd-desc" class="text-xs text-gray-200 leading-relaxed whitespace-pre-line"></p>
+            <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5 bg-black/40 px-3 py-1.5 rounded border border-supercellCardBorder">
+                    <span class="text-supercellBlue text-xs">💎</span>
+                    <span id="pd-price" class="font-black text-supercellBlue text-sm"></span>
+                </div>
+                <span id="pd-stock" class="text-[11px] text-supercellGold font-bold"></span>
+            </div>
+            <button id="pd-buy" class="btn-gold py-2.5 rounded text-black font-black text-sm">شراء المنتج</button>
+        </div>
+    </div>`);
+
+    window.openProductDetails = function (id) {
+        const p = state.products.find(x => x.id === id);
+        if (!p) return;
+        const stock = p.links ? p.links.length : 0;
+        el('pd-title').textContent = p.name || '';
+        el('pd-desc').textContent = p.desc || '';
+        el('pd-price').textContent = `${p.price} XP`;
+        el('pd-stock').textContent = stock > 0 ? `متبقي: ${stock}` : 'نفذت الكمية';
+        const v = avRaw(p.videoUrl);
+        el('pd-media').innerHTML = v
+            ? `<video src="${esc(safeUrl(v))}" controls playsinline preload="metadata" class="w-full rounded-xl bg-black" style="aspect-ratio:9/16;max-height:58vh;object-fit:contain"></video>`
+            : `<img src="${esc(p.image)}" alt="" class="w-28 h-28 mx-auto object-contain rounded-lg border border-supercellCardBorder bg-black/40" onerror="this.src='https://placehold.co/150x150/2B1055/FFD700?text=Item'">
+               <div class="text-center text-[11px] text-gray-400 mt-2">لا يوجد فيديو لهذا المنتج حالياً.</div>`;
+        const buy = el('pd-buy');
+        if (stock > 0) {
+            buy.disabled = false;
+            buy.className = 'btn-gold py-2.5 rounded text-black font-black text-sm';
+            buy.textContent = 'شراء المنتج';
+            buy.onclick = () => { closeProductDetails(); confirmRedeem(id); };
+        } else {
+            buy.disabled = true;
+            buy.className = 'py-2.5 rounded font-black text-sm bg-gray-600 text-gray-300 border-2 border-gray-500';
+            buy.textContent = 'نفذت الكمية ❌';
+            buy.onclick = null;
+        }
+        el('product-details-modal').classList.remove('hidden');
+    };
+    window.closeProductDetails = function () {
+        const v = el('pd-media').querySelector('video');
+        if (v) v.pause();
+        el('pd-media').innerHTML = '';
+        el('product-details-modal').classList.add('hidden');
+    };
+
+    /* بطاقات المتجر: الزر صار «اضغط للتفاصيل» */
+    const origStore = window.renderStore;
+    window.renderStore = function () {
+        origStore();
+        document.querySelectorAll('#products-grid button[onclick^="confirmRedeem"]').forEach(btn => {
+            const m = /'([^']+)'/.exec(btn.getAttribute('onclick') || '');
+            if (!m) return;
+            const id = m[1];
+            btn.setAttribute('onclick', `openProductDetails('${id}')`);
+            if (!/نفذت/.test(btn.textContent)) btn.textContent = 'اضغط للتفاصيل';
+            const card = btn.closest('.panel-card');
+            if (card) {
+                card.style.cursor = 'pointer';
+                card.onclick = (e) => { if (!e.target.closest('button')) openProductDetails(id); };
+            }
+        });
+    };
+
+    /* لوحة الأدمن: وصف كامل + خانة فيديو */
+    const pd = el('prod-desc');
+    if (pd && pd.tagName === 'INPUT') {
+        const t = document.createElement('textarea');
+        t.id = 'prod-desc';
+        t.rows = 4;
+        t.className = pd.className + ' resize-none';
+        t.placeholder = 'اكتب تفاصيل المنتج كاملة وكيف يحصل اللاعب على الجائزة';
+        pd.replaceWith(t);
+    }
+    const imgField = el('prod-img');
+    if (imgField && imgField.parentElement) {
+        imgField.parentElement.insertAdjacentHTML('afterend', `
+        <div class="flex flex-col gap-1">
+            <label class="text-[10px] text-supercellBlue font-bold">رابط فيديو الشرح (GitHub، طولي، اختياري):</label>
+            <input type="text" id="prod-video" dir="ltr" placeholder="https://github.com/.../video.mp4" class="bg-black/60 border border-supercellBlue/50 rounded px-2.5 py-1.5 text-xs text-white">
+        </div>`);
+    }
+    const origOpenProd = window.openProductModal;
+    window.openProductModal = function (productId = null) {
+        origOpenProd(productId);
+        const p = productId ? state.products.find(x => x.id === productId) : null;
+        el('prod-video').value = (p && p.videoUrl) || '';
+    };
+    window.saveProduct = function () {
+        const editId = el('edit-product-id').value.trim();
+        const game = el('prod-game').value || '';
+        const name = el('prod-name').value.trim();
+        const desc = el('prod-desc').value.trim();
+        const price = Number(el('prod-price').value);
+        const image = el('prod-img').value.trim() || 'https://placehold.co/150x150/2B1055/FFD700?text=Reward';
+        const videoUrl = el('prod-video').value.trim();
+        const linksRaw = el('prod-links').value.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+        if (!name || !desc || isNaN(price) || price <= 0) {
+            showToast('يرجى إدخال الاسم والوصف والسعر الصحيح.', 'error');
+            return;
+        }
+        const productId = editId || ('prod_' + Date.now());
+        set(ref(db, 'products/' + productId), { id: productId, game, name, desc, price, image, videoUrl, links: linksRaw }).then(() => {
+            closeProductModal();
+            showToast('تم حفظ المنتج سحابياً بنجاح!');
+        }).catch(() => showToast('حدث خطأ أثناء الحفظ.', 'error'));
+    };
+
+    /* ===== حركات صفحة تفاصيل الحساب ===== */
+    const AR = '٠١٢٣٤٥٦٧٨٩';
+    const ease = (t) => 1 - Math.pow(1 - t, 3);
+    function tween(ms, fn, done) {
+        const t0 = performance.now();
+        (function step(now) {
+            const k = Math.min(1, (now - t0) / ms);
+            fn(ease(k));
+            if (k < 1) requestAnimationFrame(step); else if (done) done();
+        })(t0);
+    }
+    function runStatsAnimations() {
+        const root = el('pro-cr-stats-body');
+        if (!root) return;
+        /* الخطوط (أشرطة الندرة والفوز) */
+        root.querySelectorAll('div.h-full[style*="width"]:not([data-anim])').forEach(b => {
+            b.dataset.anim = '1';
+            const w = b.style.width;
+            b.style.transition = 'none';
+            b.style.width = '0%';
+            void b.offsetWidth;
+            requestAnimationFrame(() => {
+                b.style.transition = 'width 4s cubic-bezier(.22,1,.36,1)';
+                b.style.width = w;
+            });
+        });
+        /* الدائرة */
+        root.querySelectorAll('[style*="conic-gradient"]:not([data-anim])').forEach(d => {
+            d.dataset.anim = '1';
+            const m = /#10b981\s+([\d.]+)deg/.exec(d.getAttribute('style') || '');
+            if (!m) return;
+            const target = parseFloat(m[1]);
+            tween(2500, (k) => { d.style.background = `conic-gradient(#10b981 ${target * k}deg, #f43f5e 0deg)`; });
+        });
+        /* الأرقام */
+        root.querySelectorAll('.font-black:not([data-anim])').forEach(n => {
+            if (n.children.length) return;
+            const raw = n.textContent.trim();
+            if (!/^[\d٠-٩,.٬٫]+%?$/.test(raw)) return;
+            n.dataset.anim = '1';
+            const pct = raw.endsWith('%');
+            const clean = raw.replace('%', '').replace(/[٠-٩]/g, c => AR.indexOf(c)).replace(/[,٬]/g, '').replace('٫', '.');
+            const target = parseFloat(clean);
+            if (!isFinite(target) || target === 0) return;
+            const dec = clean.includes('.') ? clean.split('.')[1].length : 0;
+            const fmt = (v) => (dec ? v.toFixed(dec) : Math.round(v).toLocaleString()) + (pct ? '%' : '');
+            tween(2000, (k) => { n.textContent = fmt(target * k); }, () => { n.textContent = raw; });
+        });
+    }
+    const proBox = el('pro-content');
+    if (proBox) {
+        let scheduled = false;
+        new MutationObserver(() => {
+            if (scheduled) return;
+            scheduled = true;
+            requestAnimationFrame(() => { scheduled = false; runStatsAnimations(); });
+        }).observe(proBox, { childList: true, subtree: true });
+    }
+
+    renderStore();
+})();
+/* ===== END PRODUCT DETAILS ===== */    
 renderAnnouncement();
 renderWeeklyEvent();
 renderEventBar();
