@@ -4761,6 +4761,90 @@ window.renderHeaderLogo = function () {
     document.head.appendChild(css);
 })();
 /* ===== END PRODUCT IMAGE FRAME ===== */
+    /* ===== MOBILE NAV (added block) ===== */
+(function () {
+    const css = document.createElement('style');
+    css.textContent = `
+    #user-menu .m-only, #user-menu .m-label { display: none; }
+    @media (max-width: 767px) {
+        body { padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
+
+        /* الشريط السفلي */
+        .savo-bottom-nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; border-radius: 20px 20px 0 0 !important; border-width: 2px 0 0 !important; background: rgba(27,12,48,.96) !important; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)) !important; box-shadow: 0 -6px 20px rgba(0,0,0,.45) !important; }
+        .savo-bottom-nav .nav-pill-btn { flex: 1 1 0; transform: none !important; flex-direction: column; gap: 2px; padding: 8px; border-radius: 14px; font-size: 12px; }
+        .savo-bottom-nav .nav-pill-btn i { font-size: 18px; }
+        #tab-btn-missions, #tab-btn-history, #tab-btn-leaderboard, #tab-btn-admin { display: none !important; }
+
+        /* قائمة الصورة الشخصية */
+        #user-menu-overlay { background: rgba(0,0,0,.55); }
+        #user-menu { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; width: min(20rem, calc(100vw - 24px)); max-height: calc(100vh - 100px); max-height: calc(100dvh - 100px); overflow-y: auto; align-content: start; }
+        #user-menu > * { grid-column: span 6; }
+        #user-menu > :first-child { order: 0; }
+        #user-menu .m-label { display: block; font-size: 11px; font-weight: 900; color: #9ca3af; padding: 2px 4px 0; }
+        #user-menu .m-only { display: flex; }
+        #user-menu [data-m="pro"] { display: none; }
+        #user-menu .m-tile { flex-direction: column; justify-content: center; text-align: center; gap: 6px; padding: 12px 4px; font-size: 12px; border-radius: 14px; }
+        #user-menu .m-tile i { width: auto; font-size: 20px; }
+        #user-menu .m-sec { grid-column: span 2; order: 2; }
+        #user-menu .m-acc { grid-column: span 3; order: 4; }
+        #user-menu .m-label-sec { order: 1; }
+        #user-menu .m-label-acc { order: 3; }
+        #user-menu .m-extra { order: 5; justify-content: center; }
+        #user-menu .menu-item.danger { order: 6; justify-content: center; }
+        #user-menu .menu-item.current { border-color: #FFD700; background: rgba(255,215,0,.16); }
+        #user-menu .menu-item.hidden { display: none !important; }
+    }`;
+    document.head.appendChild(css);
+
+    el('tabs-container').parentElement.classList.add('savo-bottom-nav');
+
+    const menu = el('user-menu');
+    const item = (name) => menu.querySelector(`button[onclick="menuAction('${name}')"]`);
+    const makeBtn = (name, icon, text) => `<button class="menu-item m-only" onclick="menuAction('${name}')"><i class="fa-solid ${icon}"></i> ${text}</button>`;
+
+    item('mission').insertAdjacentHTML('afterend',
+        makeBtn('history', 'fa-clock-rotate-left', 'السجل') +
+        makeBtn('leaderboard', 'fa-trophy', 'المتصدرين') +
+        makeBtn('admin', 'fa-gear', 'لوحة الأدمن'));
+    menu.insertAdjacentHTML('beforeend',
+        '<div class="m-label m-label-sec">الأقسام</div><div class="m-label m-label-acc">حسابي</div>');
+
+    const tag = (name, ...classes) => {
+        const b = item(name);
+        if (!b) return;
+        b.dataset.m = name;
+        if (classes.length) b.classList.add(...classes);
+    };
+    tag('pro');
+    ['mission', 'history', 'leaderboard'].forEach(n => tag(n, 'm-tile', 'm-sec'));
+    ['edit', 'avatar', 'referral', 'promo'].forEach(n => tag(n, 'm-tile', 'm-acc'));
+    tag('install', 'm-extra');
+    tag('admin', 'm-extra');
+
+    const tabOf = { mission: 'missions', history: 'history', leaderboard: 'leaderboard', admin: 'admin' };
+
+    const prevToggle = window.toggleUserMenu;
+    window.toggleUserMenu = function (e) {
+        item('admin').classList.toggle('hidden', !isAdminUser());
+        Object.entries(tabOf).forEach(([name, tab]) => {
+            const b = item(name);
+            if (b) b.classList.toggle('current', state.activeTab === tab);
+        });
+        prevToggle(e);
+    };
+
+    const prevAction = window.menuAction;
+    window.menuAction = function (action) {
+        if (action === 'history' || action === 'leaderboard' || action === 'admin') {
+            closeUserMenu();
+            switchTab(action);
+        } else {
+            prevAction(action);
+        }
+        if (tabOf[action]) window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+})();
+/* ===== END MOBILE NAV ===== */
 renderAnnouncement();
 renderWeeklyEvent();
 renderEventBar();
