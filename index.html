@@ -4713,6 +4713,17 @@ setInterval(() => {
     };
 })();
 /* ===== END CLEAN VIDEO PLAYER ===== */
+    /* ===== LOGO WITHOUT GOLD TEXT (added block) ===== */
+window.renderHeaderLogo = function () {
+    const box = el('ws-logo');
+    if (!box) return;
+    const url = (state.settings.logoUrl || '').trim();
+    if (!url) { box.innerHTML = ''; delete box.dataset.src; return; }
+    if (box.dataset.src === url) return;
+    box.dataset.src = url;
+    box.innerHTML = `<img src="${esc(url)}" alt="SAVO XP" class="h-36 md:h-44 w-auto object-contain" style="opacity:0;transition:opacity .6s ease" onload="this.style.opacity=1" onerror="this.style.display='none'">`;
+};
+/* ===== END LOGO ===== */
 renderAnnouncement();
 renderWeeklyEvent();
 renderEventBar();
