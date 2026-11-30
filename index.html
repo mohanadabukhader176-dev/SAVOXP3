@@ -5060,6 +5060,307 @@ window.renderHeaderLogo = function () {
     });
 })();
 /* ===== END SMART LINKS PASTE ===== */
+    /* ===== SAVO MISSIONS v2 (added block) ===== */
+(function () {
+    const num = (v, d) => { const n = Number(v); return isFinite(n) && n > 0 ? n : d; };
+    const isTask = (m) => m.type === 'task';
+    const durMs = (m) => num(m.durationMin, 60) * 60000;        // فيديو: مدة المشاهدة
+    const winMs = (m) => num(m.windowMin, 2) * 60000;           // فيديو: مهلة الاستلام (مخفية)
+    const waitMs = (m) => num(m.waitSec, 15) * 1000;            // مهمة عادية: وقت الانتظار قبل الاستلام
+    const needMs = (m) => isTask(m) ? waitMs(m) : durMs(m);
+    const ytId = (u) => { const x = /(?:youtu\.be\/|[?&]v=|\/shorts\/|\/live\/|\/embed\/)([\w-]{11})/.exec(String(u || '')); return x ? x[1] : ''; };
+    const thumbOf = (m) => {
+        const t = String(m.thumbUrl || '').trim();
+        if (t) return t;
+        const id = ytId(m.url);
+        return id ? `https://img.youtube.com/vi/${id}/hqdefault.jpg` : '';
+    };
+    const fmt = (ms) => {
+        const s = Math.max(0, Math.ceil(ms / 1000));
+        const h = Math.floor(s / 3600), mi = Math.floor((s % 3600) / 60), x = s % 60;
+        const p = (n) => String(n).padStart(2, '0');
+        return (h ? p(h) + ':' : '') + p(mi) + ':' + p(x);
+    };
+    const meKey = () => state.currentUser ? dbKeyOf(state.currentUser.email) : null;
+    const progOf = (id) => state.currentUser && state.currentUser.missionProgress && state.currentUser.missionProgress[id];
+    const doneOf = (id) => state.currentUser && state.currentUser.completedMissions && state.currentUser.completedMissions[id];
+    const nowStr = () => {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    };
+
+    function phase(m) {
+        if (!state.currentUser) return { k: 'guest' };
+        if (doneOf(m.id)) return { k: 'done' };
+        const p = progOf(m.id);
+        if (p && p.startedAt) {
+            const el = serverNow() - Number(p.startedAt);
+            if (el < needMs(m)) return { k: 'watching', left: needMs(m) - el, pct: Math.min(100, (el / needMs(m)) * 100) };
+            if (isTask(m) || el <= durMs(m) + winMs(m)) return { k: 'claim' };
+        }
+        return { k: 'idle' };
+    }
+
+    function parts(m) {
+        const ph = phase(m);
+        const reward = num(m.reward, 3);
+        const task = isTask(m);
+        if (ph.k === 'guest') return { stat: '', btn: `<button onclick="openLoginModal()" class="btn-gold w-full py-2.5 rounded-xl text-black font-black text-xs">سجّل الدخول للمشاركة</button>` };
+        if (ph.k === 'done') return { stat: '', btn: `<div class="w-full py-2.5 rounded-xl text-center bg-emerald-950/50 border border-emerald-500/40 text-emerald-400 font-black text-xs">تم استلام الجائزة ✅</div>` };
+        if (ph.k === 'watching') return {
+            stat: `<div class="flex items-center justify-between text-[11px] font-bold"><span class="text-gray-300">${task ? 'أكمل المهمة...' : 'جاري المشاهدة...'}</span><span class="text-supercellBlue" dir="ltr">${fmt(ph.left)}</span></div>
+                   <div class="w-full h-2 bg-black/60 rounded-full overflow-hidden border border-white/10"><div class="h-full bg-gradient-to-r from-cyan-400 to-supercellGold" style="width:${ph.pct.toFixed(1)}%"></div></div>`,
+            btn: `<button onclick="openMissionVideo('${esc(m.id)}')" class="btn-blue w-full py-2.5 rounded-xl text-black font-black text-xs"><i class="fa-solid ${task ? 'fa-arrow-up-right-from-square' : 'fa-play'} ml-1"></i> ${task ? 'افتح المهمة' : 'افتح الفيديو'}</button>`
+        };
+        if (ph.k === 'claim') {
+            const codeBox = (task && String(m.code || '').trim())
+                ? `<input type="text" id="mcode-${esc(m.id)}" dir="ltr" placeholder="أدخل كود التحقق" class="w-full bg-black/60 border border-supercellCardBorder rounded-lg px-3 py-2 text-xs text-white text-center mb-2 focus:outline-none focus:border-supercellGold">` : '';
+            return { stat: '', btn: `${codeBox}<button onclick="claimMission('${esc(m.id)}')" class="btn-gold w-full py-3 rounded-xl text-black font-black text-sm animate-pill-pop">🎁 استلم ${reward} جوهرة</button>` };
+        }
+        return { stat: '', btn: `<button onclick="startMission('${esc(m.id)}')" class="btn-gold w-full py-2.5 rounded-xl text-black font-black text-xs"><i class="fa-solid ${task ? 'fa-bullseye' : 'fa-play'} ml-1"></i> ${task ? 'ابدأ المهمة' : 'ابدأ المشاهدة'}</button>` };
+    }
+
+    /* هيكل التبويب */
+    const sec = el('tab-missions');
+    if (sec) {
+        const panel = sec.querySelector('.panel-card');
+        if (panel) panel.outerHTML = '<div id="missions-list" class="flex flex-col gap-3"></div>';
+        const soon = sec.querySelector('span.rounded-full');
+        if (soon) soon.remove();
+    }
+
+    /* بطاقة الإحالة داخل قسم المهام */
+    function refCard() {
+        const u = state.currentUser;
+        if (!u) return '';
+        const link = u.refCode ? location.origin + location.pathname + '?ref=' + u.refCode : '';
+        return `<div class="pro-card p-3.5 flex flex-col gap-2.5 animate-box-in">
+            <div class="flex items-center justify-between">
+                <h4 class="font-black text-sm text-supercellGold flex items-center gap-1.5"><i class="fa-solid fa-user-plus"></i> ادعُ صديقاً</h4>
+                <span class="text-[11px] font-black text-supercellBlue bg-black/50 border border-supercellCardBorder rounded-full px-2.5 py-0.5">الإحالات: ${u.referralCount || 0}</span>
+            </div>
+            <p class="text-xs text-gray-200 leading-relaxed">شارك رابطك الخاص، وتحصل على جوهرة عن كل شخص جديد يسجّل الدخول بحساب جوجل عبر رابطك.</p>
+            ${link
+                ? `<div class="flex gap-2"><input type="text" id="mref-link" readonly dir="ltr" value="${esc(link)}" onclick="this.select()" class="flex-1 min-w-0 bg-black/70 border border-gray-700 rounded-lg px-2.5 py-2 text-[11px] text-white text-center"><button onclick="copyMissionRef()" class="btn-gold px-4 rounded-lg text-black font-black text-xs"><i class="fa-solid fa-copy ml-1"></i> نسخ</button></div>`
+                : `<button onclick="openReferralModal()" class="btn-gold w-full py-2.5 rounded-xl text-black font-black text-xs">احصل على رابطك</button>`}
+        </div>`;
+    }
+    window.copyMissionRef = function () {
+        const i = el('mref-link');
+        if (!i) return;
+        navigator.clipboard.writeText(i.value).then(() => showToast('تم نسخ رابط الإحالة!')).catch(() => { i.select(); document.execCommand('copy'); showToast('تم النسخ!'); });
+    };
+
+    let sig = '';
+    window.renderMissions = function () {
+        const dot = el('mission-badge-dot');
+        const box = el('missions-list');
+        const me = state.currentUser;
+        const list = (state.missions || []).slice().sort((a, b) => (doneOf(a.id) ? 1 : 0) - (doneOf(b.id) ? 1 : 0));
+        if (dot) dot.classList.toggle('hidden', !list.some(m => phase(m).k === 'claim'));
+        if (!box) return;
+        const s = JSON.stringify([state.missions, me ? [me.missionProgress, me.completedMissions, me.refCode, me.referralCount] : null]);
+        if (s === sig && box.children.length) return;
+        sig = s;
+        const cards = list.map((m, i) => {
+            const th = thumbOf(m);
+            const reward = num(m.reward, 3);
+            const pt = parts(m);
+            const task = isTask(m);
+            const line = task
+                ? `أكمل المهمة واحصل على ${reward} جوهرة`
+                : `شاهد الفيديو كاملاً (${num(m.durationMin, 60)} دقيقة) واحصل على ${reward} جوهرة`;
+            const media = th
+                ? `<img src="${esc(th)}" alt="" class="absolute inset-0 w-full h-full object-cover" loading="lazy" onerror="this.style.display='none'">`
+                : `<div class="absolute inset-0 bg-gradient-to-br from-purple-800 via-indigo-900 to-black"></div>`;
+            const icon = task ? 'fa-bullseye' : 'fa-play';
+            return `<div class="panel-card p-3 flex flex-col gap-2.5 animate-box-in" style="animation-delay:${Math.min((i + 1) * 0.06, 0.4)}s">
+                <div class="relative w-full rounded-xl overflow-hidden border-2 border-supercellGold/40 bg-black/50" style="aspect-ratio:${task && !th ? '21/8' : '16/9'}">
+                    ${media}
+                    <div class="absolute inset-0 flex items-center justify-center"><span class="w-14 h-14 rounded-full bg-black/60 border-2 border-white/70 flex items-center justify-center text-white text-xl"><i class="fa-solid ${icon}"></i></span></div>
+                    <span class="absolute top-2 left-2 bg-black/75 border border-supercellBlue px-2.5 py-1 rounded-full text-xs font-black text-supercellBlue">💎 +${reward}</span>
+                </div>
+                <h4 class="font-black text-sm text-white">${esc(m.title)}</h4>
+                ${m.desc ? `<p class="text-xs text-gray-300 leading-relaxed whitespace-pre-line">${esc(m.desc)}</p>` : ''}
+                <div class="text-[11px] text-supercellGold font-bold"><i class="fa-regular fa-clock ml-1"></i> ${esc(line)}</div>
+                <div data-mstat="${esc(m.id)}" class="flex flex-col gap-1.5">${pt.stat}</div>
+                <div data-mbtn="${esc(m.id)}">${pt.btn}</div>
+            </div>`;
+        }).join('');
+        box.innerHTML = refCard() + (cards || `<div class="panel-card p-6 text-center text-xs text-gray-300">لا توجد مهام حالياً، ترقبوا مهام جديدة قريباً!</div>`);
+    };
+
+    /* تحديث كل ثانية: المؤقت والزر فقط */
+    setInterval(() => {
+        const s = el('tab-missions');
+        if (!s || s.classList.contains('hidden') || !state.currentUser) return;
+        (state.missions || []).forEach(m => {
+            const pt = parts(m);
+            const a = document.querySelector(`[data-mstat="${m.id}"]`);
+            const b = document.querySelector(`[data-mbtn="${m.id}"]`);
+            if (a && a.dataset.h !== pt.stat) { a.dataset.h = pt.stat; a.innerHTML = pt.stat; }
+            if (b && b.dataset.h !== pt.btn) { b.dataset.h = pt.btn; b.innerHTML = pt.btn; }
+        });
+    }, 1000);
+
+    window.openMissionVideo = function (id) {
+        const m = state.missions.find(x => x.id === id);
+        if (m) window.open(safeUrl(m.url), '_blank', 'noopener');
+    };
+
+    window.startMission = async function (id) {
+        if (!state.currentUser) { openLoginModal(); return; }
+        const m = state.missions.find(x => x.id === id);
+        if (!m) return;
+        const ph = phase(m);
+        if (ph.k === 'done') return;
+        window.open(safeUrl(m.url), '_blank', 'noopener');
+        if (ph.k === 'watching' || ph.k === 'claim') return;
+        try {
+            await runTransaction(ref(db, 'users/' + meKey() + '/missionProgress/' + id), (cur) => {
+                const now = serverNow();
+                const keep = isTask(m) ? Infinity : durMs(m) + winMs(m);
+                if (cur && cur.startedAt && (now - cur.startedAt) <= keep) return cur;
+                return { startedAt: now };
+            });
+            showToast(isTask(m) ? 'بدأت المهمة! أكملها ثم ارجع لاستلام جوائزك.' : 'بدأت المهمة! شاهد الفيديو كاملاً ثم ارجع للموقع لاستلام جوائزك.');
+        } catch (e) {
+            showToast('تعذر بدء المهمة، حاول مرة أخرى.', 'error');
+        }
+    };
+
+    let claiming = false;
+    window.claimMission = async function (id) {
+        if (!state.currentUser || claiming) return;
+        const m = state.missions.find(x => x.id === id);
+        if (!m) return;
+        if (isTask(m) && String(m.code || '').trim()) {
+            const typed = (el('mcode-' + id) ? el('mcode-' + id).value : '').trim().toUpperCase();
+            if (typed !== String(m.code).trim().toUpperCase()) { showToast('كود التحقق غير صحيح.', 'error'); return; }
+        }
+        claiming = true;
+        const reward = num(m.reward, 3);
+        let out = 'err';
+        try {
+            await runTransaction(ref(db, 'users/' + meKey()), (cur) => {
+                if (cur === null) { out = 'err'; return cur; }
+                if (cur.completedMissions && cur.completedMissions[id]) { out = 'done'; return; }
+                const p = cur.missionProgress && cur.missionProgress[id];
+                if (!p || !p.startedAt) { out = 'none'; return; }
+                const e2 = serverNow() - Number(p.startedAt);
+                if (e2 < needMs(m)) { out = 'early'; return; }
+                if (!isTask(m) && e2 > durMs(m) + winMs(m)) { out = 'late'; delete cur.missionProgress[id]; return cur; }
+                cur.xp = (cur.xp || 0) + reward;
+                cur.completedMissions = cur.completedMissions || {};
+                cur.completedMissions[id] = serverNow();
+                delete cur.missionProgress[id];
+                cur.earningsHistory = cur.earningsHistory || [];
+                cur.earningsHistory.push({ source: 'مهمة: ' + (m.title || ''), reward, timestamp: nowStr() });
+                out = 'ok';
+                return cur;
+            });
+            if (out === 'ok') { launchConfetti(); showToast(`تمت إضافة ${reward} جوهرة إلى رصيدك 💎`); }
+            else if (out === 'late') showToast('انتهت مهلة الاستلام، ابدأ المهمة من جديد.', 'error');
+            else if (out === 'early') showToast('لم يكتمل الوقت المطلوب بعد.', 'error');
+            else if (out === 'done') showToast('استلمت جائزة هذه المهمة من قبل.', 'error');
+            else showToast('تعذر إتمام العملية، حاول مرة أخرى.', 'error');
+        } catch (e) {
+            showToast('تعذر إتمام العملية، تحقق من الاتصال.', 'error');
+        } finally {
+            claiming = false;
+            sig = '';
+            renderMissions();
+        }
+    };
+
+    /* قائمة الحساب: «ادعُ صديقاً» يفتح قسم المهام */
+    const prevMenu = window.menuAction;
+    window.menuAction = function (a) {
+        if (a === 'referral') { closeUserMenu(); switchTab('missions'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+        else prevMenu(a);
+    };
+
+    /* ===== لوحة الأدمن ===== */
+    const saveBtn = document.querySelector('#mission-modal button[onclick="saveMission()"]');
+    if (saveBtn) saveBtn.insertAdjacentHTML('beforebegin', `
+        <div class="flex flex-col gap-1">
+            <label class="text-[10px] text-supercellGold font-bold">نوع المهمة:</label>
+            <select id="mission-type" onchange="missionTypeChange()" class="bg-black/60 border border-supercellCardBorder rounded px-2.5 py-1.5 text-xs text-white">
+                <option value="task">مهمة عادية (اشتراك، تفاعل، تحميل تطبيق، رابط...)</option>
+                <option value="video">مشاهدة فيديو كامل (مؤقت)</option>
+            </select>
+        </div>
+        <div class="flex flex-col gap-1">
+            <label class="text-[10px] text-supercellBlue font-bold">رابط الصورة المصغرة (فارغ = تلقائي من يوتيوب أو خلفية افتراضية):</label>
+            <input type="text" id="mission-thumb" dir="ltr" placeholder="https://..." class="bg-black/60 border border-supercellBlue/50 rounded px-2.5 py-1.5 text-xs text-white">
+        </div>
+        <div id="mission-opts-video" class="grid grid-cols-2 gap-2">
+            <div class="flex flex-col gap-1">
+                <label class="text-[10px] text-gray-300">مدة المشاهدة المطلوبة (دقائق):</label>
+                <input type="number" id="mission-duration" min="1" value="60" class="bg-black/60 border border-supercellCardBorder rounded px-2.5 py-1.5 text-xs text-white">
+            </div>
+            <div class="flex flex-col gap-1">
+                <label class="text-[10px] text-gray-300">مهلة الاستلام بعدها (دقائق، مخفية):</label>
+                <input type="number" id="mission-window" min="1" value="2" class="bg-black/60 border border-supercellCardBorder rounded px-2.5 py-1.5 text-xs text-white">
+            </div>
+        </div>
+        <div id="mission-opts-task" class="grid grid-cols-2 gap-2">
+            <div class="flex flex-col gap-1">
+                <label class="text-[10px] text-gray-300">وقت الانتظار قبل الاستلام (ثواني):</label>
+                <input type="number" id="mission-wait" min="1" value="15" class="bg-black/60 border border-supercellCardBorder rounded px-2.5 py-1.5 text-xs text-white">
+            </div>
+            <div class="flex flex-col gap-1">
+                <label class="text-[10px] text-gray-300">كود تحقق (اختياري):</label>
+                <input type="text" id="mission-code" dir="ltr" placeholder="مثال: SAVO10" class="bg-black/60 border border-supercellCardBorder rounded px-2.5 py-1.5 text-xs text-white uppercase">
+            </div>
+        </div>`);
+
+    window.missionTypeChange = function () {
+        const v = el('mission-type').value === 'video';
+        el('mission-opts-video').classList.toggle('hidden', !v);
+        el('mission-opts-task').classList.toggle('hidden', v);
+    };
+
+    const note = [...document.querySelectorAll('#atab-missions p')].find(p => /قيد التجهيز/.test(p.textContent));
+    if (note) note.remove();
+
+    const prevOpen = window.openMissionModal;
+    window.openMissionModal = function (id = null) {
+        prevOpen(id);
+        const m = id ? state.missions.find(x => x.id === id) : null;
+        el('mission-type').value = (m && m.type) || 'task';
+        el('mission-thumb').value = (m && m.thumbUrl) || '';
+        el('mission-duration').value = (m && m.durationMin) || 60;
+        el('mission-window').value = (m && m.windowMin) || 2;
+        el('mission-wait').value = (m && m.waitSec) || 15;
+        el('mission-code').value = (m && m.code) || '';
+        missionTypeChange();
+    };
+
+    window.saveMission = function () {
+        const editId = el('edit-mission-id').value.trim();
+        const type = el('mission-type').value === 'video' ? 'video' : 'task';
+        const title = el('mission-title').value.trim();
+        const desc = el('mission-desc').value.trim();
+        const url = el('mission-url').value.trim();
+        const reward = Number(el('mission-reward').value) || 3;
+        const thumbUrl = el('mission-thumb').value.trim();
+        const durationMin = Number(el('mission-duration').value);
+        const windowMin = Number(el('mission-window').value) || 2;
+        const waitSec = Number(el('mission-wait').value) || 15;
+        const code = el('mission-code').value.trim().toUpperCase();
+        if (!title || !url) { showToast('عنوان المهمة والرابط حقول إجبارية.', 'error'); return; }
+        if (type === 'video' && !(durationMin > 0)) { showToast('أدخل مدة مشاهدة صحيحة بالدقائق.', 'error'); return; }
+        const id = editId || ('mission_' + Date.now());
+        set(ref(db, 'missions/' + id), { id, type, title, desc, url, reward, thumbUrl, durationMin: durationMin || 60, windowMin, waitSec, code })
+            .then(() => { closeMissionModal(); showToast('تم حفظ المهمة بنجاح!'); })
+            .catch(() => showToast('حدث خطأ أثناء الحفظ.', 'error'));
+    };
+
+    renderMissions();
+})();
+/* ===== END SAVO MISSIONS v2 ===== */
+
 renderAnnouncement();
 renderWeeklyEvent();
 renderEventBar();
