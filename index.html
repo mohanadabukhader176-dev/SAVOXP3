@@ -5775,6 +5775,48 @@ window.renderHeaderLogo = function () {
     renderMissions();
 })();
 /* ===== END CLAN JOIN MISSIONS ===== */
+    /* ===== NATIVE GOOGLE LOGIN - APP ONLY (added block) ===== */
+(function () {
+    const inApp = () => !!window.nativine || /; wv\)/.test(navigator.userAgent);
+    if (!inApp()) return;
+
+    let bridge = null;
+    const getBridge = async () => {
+        if (bridge) return bridge;
+        if (window.nativine && window.nativine.auth) return (bridge = window.nativine);
+        const m = await import('https://esm.sh/nativine');
+        return (bridge = m.default || m.nativine || m);
+    };
+
+    const b64 = (obj) => btoa(unescape(encodeURIComponent(JSON.stringify(obj))))
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+    let running = false;
+    window.openLoginModal = async function () {
+        if (running) return;
+        running = true;
+        try {
+            const nv = await getBridge();
+            const u = await nv.auth.googleSignIn();
+            if (!u || !u.email) throw new Error('no user');
+            const credential = u.idToken && u.idToken.split('.').length === 3
+                ? u.idToken
+                : `x.${b64({ name: u.displayName || u.email, email: u.email, picture: u.photoUrl || '' })}.x`;
+            handleGoogleSignIn({ credential });
+        } catch (e) {
+            showToast('تعذر تسجيل الدخول عبر جوجل، حاول مرة أخرى.', 'error');
+        } finally {
+            running = false;
+        }
+    };
+
+    const prevLogout = window.logoutUser;
+    window.logoutUser = async function () {
+        try { const nv = await getBridge(); await nv.auth.googleSignOut(); } catch (e) {}
+        prevLogout();
+    };
+})();
+/* ===== END NATIVE GOOGLE LOGIN ===== */
 renderAnnouncement();
 renderWeeklyEvent();
 renderEventBar();
