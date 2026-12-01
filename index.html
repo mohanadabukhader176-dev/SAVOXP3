@@ -5360,7 +5360,198 @@ window.renderHeaderLogo = function () {
     renderMissions();
 })();
 /* ===== END SAVO MISSIONS v2 ===== */
+/* ===== REFERRAL 10 + TUTORIAL (added block) ===== */
+(function () {
+    const REF_REWARD = 10;
 
+    /* ===== مكافأة الإحالة ===== */
+    creditReferrer = async function (refKey) {
+        try {
+            await runTransaction(ref(db, 'users/' + refKey), (cur) => {
+                if (cur === null) return cur;
+                const count = cur.referralCount || 0;
+                if (count >= MAX_REFERRALS) return;
+                cur.referralCount = count + 1;
+                cur.xp = (cur.xp || 0) + REF_REWARD;
+                cur.earningsHistory = cur.earningsHistory || [];
+                const d = new Date();
+                const p = (n) => String(n).padStart(2, '0');
+                cur.earningsHistory.push({
+                    source: 'دعوة صديق جديد عبر الرابط',
+                    reward: REF_REWARD,
+                    timestamp: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+                });
+                return cur;
+            });
+        } catch (e) {}
+    };
+
+    const modalText = document.querySelector('#referral-modal p');
+    if (modalText) modalText.textContent = `شارك رابطك الخاص. تحصل على ${REF_REWARD} جواهر عن كل شخص جديد يسجّل الدخول بحساب جوجل عبر رابطك.`;
+
+    const fixRefCard = () => {
+        const p = document.querySelector('#missions-list .pro-card p');
+        if (p) p.textContent = `شارك رابطك الخاص، وتحصل على ${REF_REWARD} جواهر عن كل شخص جديد يسجّل الدخول بحساب جوجل عبر رابطك.`;
+    };
+    const prevMissions = window.renderMissions;
+    window.renderMissions = function () { prevMissions(); fixRefCard(); };
+    fixRefCard();
+
+    /* ===== الشرح التعليمي ===== */
+    const css = document.createElement('style');
+    css.textContent = `
+    #tour { position: fixed; inset: 0; z-index: 120; touch-action: none; }
+    #tour.hidden { display: none; }
+    #tour-spot { position: fixed; border: 3px solid #FFD700; border-radius: 14px; box-shadow: 0 0 0 9999px rgba(0,0,0,.72), 0 0 18px #FFD700; pointer-events: none; }
+    #tour-hand { position: fixed; font-size: 36px; line-height: 1; pointer-events: none; animation: tourTap .8s ease-in-out infinite alternate; }
+    @keyframes tourTap { from { transform: translateY(-4px); } to { transform: translateY(6px); } }
+    #tour-tip { position: fixed; left: 12px; right: 12px; max-width: 360px; margin: 0 auto; background: #2b1055; border: 2px solid #FFD700; border-radius: 16px; padding: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.6); }`;
+    document.head.appendChild(css);
+
+    document.body.insertAdjacentHTML('beforeend', `
+    <div id="tour" class="hidden">
+        <div id="tour-spot"></div>
+        <div id="tour-hand">👆</div>
+        <div id="tour-tip">
+            <p id="tour-text" class="text-sm font-bold text-white leading-relaxed"></p>
+            <div class="flex items-center justify-between gap-2 mt-3">
+                <button id="tour-skip" class="text-xs text-gray-300 underline">تخطي الشرح</button>
+                <span id="tour-count" class="text-xs text-supercellBlue font-bold" dir="ltr"></span>
+                <button id="tour-next" class="btn-gold px-5 py-2 rounded-xl text-black font-black text-xs">التالي</button>
+            </div>
+        </div>
+    </div>`);
+
+    const isMobile = () => window.matchMedia('(max-width: 767px)').matches;
+    const menuBtn = (n) => `#user-menu button[onclick="menuAction('${n}')"]`;
+    const openMenu = () => { if (el('user-menu-overlay').classList.contains('hidden')) toggleUserMenu(); };
+    const goTab = (t) => { closeUserMenu(); switchTab(t); };
+    const onStore = () => goTab('store');
+    const inMenu = (name, text) => ({ sel: menuBtn(name), prep: openMenu, text });
+
+    const buildSteps = () => [
+        { sel: '#header-avatar-btn', prep: onStore, text: '👋 أهلاً فيك! اضغط على صورتك الشخصية لتفتح قائمة حسابك.' },
+        inMenu('edit', 'من «تعديل الحساب» بتغير اسمك والتاغ تبعك ولعبتك ودولتك.'),
+        inMenu('avatar', 'من «الصورة الشخصية» بتختار صورة لحسابك.'),
+        inMenu('promo', 'إذا معك كود هدية، اضغط «استرداد كود» واكتبه لتاخد جواهر.'),
+        inMenu('mission', 'اضغط على «المهام» لتشوف كيف تجمع جواهر.'),
+        { sel: '#missions-list .pro-card', prep: () => goTab('missions'), text: `انسخ رابطك وابعته لرفيقك. إذا سجل لأول مرة من رابطك بتاخد ${REF_REWARD} جواهر 💎` },
+        { sel: '#missions-list', prep: () => goTab('missions'), text: 'وهون المهام: اضغط «ابدأ»، كمّل المطلوب، وبعدها ارجع واضغط «استلم».' },
+        { sel: '#header-xp-balance', prep: onStore, text: 'هاد رصيدك من الجواهر.' },
+        { sel: 'button[onclick="openEarnPointsModal()"]', prep: onStore, text: 'زر (+) بيشرحلك طرق جمع الجواهر.' },
+        { sel: '#header-daily-btn', prep: onStore, text: '🎁 من هون بتاخد جوهرة مجانية كل 24 ساعة.' },
+        { sel: 'button[onclick="openNotificationsModal()"]', prep: onStore, text: '🔔 هون الإشعارات والرسائل.' },
+        { sel: '#tab-btn-store', prep: onStore, text: 'هاد المتجر، فيه الجوائز.' },
+        { sel: '#game-filters', prep: onStore, text: 'اضغط على لعبتك لتشوف جوائزها بس.' },
+        { sel: '#products-grid > .panel-card', prep: onStore, text: 'اضغط على أي منتج لتشوف تفاصيله، ومن جوا بتضغط «شراء المنتج».' },
+        { sel: '#tab-btn-pro', prep: onStore, text: 'من «تفاصيل حسابي» بتشوف إحصائيات حسابك وبتقدر تفعّل PRO.' },
+        isMobile()
+            ? inMenu('history', 'من «السجل» بتشوف مشترياتك وروابط جوائزك.')
+            : { sel: '#tab-btn-history', prep: onStore, text: 'من «السجل» بتشوف مشترياتك وروابط جوائزك.' },
+        isMobile()
+            ? inMenu('leaderboard', 'ومن «المتصدرين» بتشوف ترتيبك.')
+            : { sel: '#tab-btn-leaderboard', prep: onStore, text: 'ومن «المتصدرين» بتشوف ترتيبك.' },
+        inMenu('tour', 'خلصنا 🎉 إذا بدك تعيد الشرح، اضغط على صورتك وبعدين «شرح الموقع».')
+    ];
+
+    let steps = [], index = 0, target = null, timer = null, delay = null;
+    const tour = el('tour'), spot = el('tour-spot'), hand = el('tour-hand'), tip = el('tour-tip');
+    const seenKey = () => 'savo_tour_v1_' + dbKeyOf(state.currentUser && state.currentUser.email);
+
+    function place() {
+        if (!target || !target.isConnected) {
+            target = steps[index] && document.querySelector(steps[index].sel);
+            if (!target) return;
+        }
+        const r = target.getBoundingClientRect();
+        const vh = window.innerHeight;
+        const top = Math.max(r.top - 5, 4);
+        const bottom = Math.min(r.bottom + 5, vh - 4);
+        spot.style.cssText = `top:${top}px;left:${r.left - 5}px;width:${r.width + 10}px;height:${bottom - top}px`;
+
+        const need = tip.offsetHeight + 60;
+        const x = Math.min(Math.max(r.left + r.width / 2 - 18, 4), window.innerWidth - 44);
+        let handY, tipY, icon = '👆';
+        if (vh - bottom >= need) { handY = bottom + 4; tipY = bottom + 52; }
+        else if (top >= need) { handY = top - 46; tipY = top - 54 - tip.offsetHeight; icon = '👇'; }
+        else { tipY = vh - tip.offsetHeight - 12; handY = Math.max(top + 8, tipY - 52); icon = '👇'; }
+        hand.textContent = icon;
+        hand.style.left = x + 'px';
+        hand.style.top = handY + 'px';
+        tip.style.top = tipY + 'px';
+    }
+
+    function show(i) {
+        clearTimeout(delay);
+        if (i >= steps.length) return end();
+        index = i;
+        target = null;
+        steps[i].prep();
+        window.scrollTo(0, 0);
+        spot.style.cssText = 'top:50%;left:50%;width:0;height:0';
+        hand.style.visibility = tip.style.visibility = 'hidden';
+        delay = setTimeout(() => {
+            const t = document.querySelector(steps[i].sel);
+            if (!t || !t.getClientRects().length) return show(i + 1);
+            target = t;
+            const r = t.getBoundingClientRect();
+            if (r.top < 0 || r.bottom > window.innerHeight) t.scrollIntoView({ block: r.height > window.innerHeight * 0.6 ? 'start' : 'center' });
+            el('tour-text').textContent = steps[i].text;
+            el('tour-count').textContent = `${i + 1} / ${steps.length}`;
+            el('tour-next').textContent = i === steps.length - 1 ? 'تمام' : 'التالي';
+            hand.style.visibility = tip.style.visibility = 'visible';
+            place();
+        }, 450);
+    }
+
+    function end() {
+        clearTimeout(delay);
+        clearInterval(timer);
+        target = null;
+        tour.classList.add('hidden');
+        try { localStorage.setItem(seenKey(), '1'); } catch (e) {}
+        closeUserMenu();
+        switchTab('store');
+        window.scrollTo(0, 0);
+    }
+
+    window.startTour = function () {
+        if (!state.currentUser) return;
+        steps = buildSteps();
+        tour.classList.remove('hidden');
+        clearInterval(timer);
+        timer = setInterval(place, 150);
+        show(0);
+    };
+
+    tour.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (e.target.closest('#tour-skip')) return end();
+        if (e.target.closest('#tour-next')) return show(index + 1);
+        if (e.target.closest('#tour-tip') || !target) return;
+        const r = target.getBoundingClientRect();
+        if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) show(index + 1);
+    });
+
+    /* زر إعادة الشرح بالقائمة */
+    const logout = document.querySelector(menuBtn('logout'));
+    if (logout) logout.insertAdjacentHTML('beforebegin', `<button class="menu-item m-extra" onclick="menuAction('tour')"><i class="fa-solid fa-circle-question"></i> شرح الموقع</button>`);
+    const prevMenu = window.menuAction;
+    window.menuAction = function (a) {
+        if (a === 'tour') { closeUserMenu(); startTour(); }
+        else prevMenu(a);
+    };
+
+    /* يشتغل تلقائياً أول مرة بعد تسجيل الدخول */
+    setInterval(() => {
+        if (!state.currentUser || !usersLoaded || !tour.classList.contains('hidden')) return;
+        const busy = document.querySelector('[id$="-modal"]:not(.hidden)');
+        if (busy) return;
+        try { if (localStorage.getItem(seenKey())) return; } catch (e) { return; }
+        startTour();
+    }, 2000);
+})();
+/* ===== END REFERRAL 10 + TUTORIAL ===== */
 renderAnnouncement();
 renderWeeklyEvent();
 renderEventBar();
