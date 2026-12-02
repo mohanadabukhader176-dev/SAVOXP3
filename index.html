@@ -6233,7 +6233,134 @@ window.renderHeaderLogo = function () {
     renderMissions();
 })();
 /* ===== END REMOVE CIRCLE ===== */
+/* ===== INSTALL MISSION v2 (added block) ===== */
+(function () {
+    const IOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    const installed = () =>
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.navigator.standalone === true ||
+        !!window.nativine || /; wv\)/.test(navigator.userAgent);
+    const installs = () => (state.missions || []).filter(m => m.type === 'install');
+    const find = (id) => installs().find(m => m.id === id);
+    const isDone = (id) => !!(state.currentUser && state.currentUser.completedMissions && state.currentUser.completedMissions[id]);
+    const rew = (m) => { const n = Number(m.reward); return n > 0 ? n : 3; };
 
+    let evt = null, busy = false, pendingId = null;
+    window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); evt = e; });
+
+    /* نافذة الخطوات (آيفون أو إذا ما طلعت نافذة كروم) */
+    document.body.insertAdjacentHTML('beforeend', `
+    <div id="install-steps-modal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 hidden">
+        <div class="panel-card w-full max-w-xs p-4 flex flex-col gap-3">
+            <div class="flex items-center justify-between border-b border-supercellCardBorder pb-2">
+                <h3 class="font-black text-sm text-supercellGold"><i class="fa-solid fa-download ml-1"></i> طريقة تثبيت التطبيق</h3>
+                <button onclick="closeInstallSteps()" class="text-gray-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="install-steps-body" class="text-xs text-gray-100 leading-relaxed flex flex-col gap-2 text-right"></div>
+            <button id="install-steps-done" class="btn-gold py-3 rounded-xl text-black font-black text-sm">ثبّتّ التطبيق، استلم الجائزة 🎁</button>
+        </div>
+    </div>`);
+
+    function showSteps(id) {
+        const steps = IOS
+            ? ['١. افتح الموقع من متصفح <strong class="text-supercellGold">سفاري</strong>.',
+               '٢. اضغط زر المشاركة <i class="fa-solid fa-arrow-up-from-bracket text-supercellBlue"></i> (أسفل الشاشة).',
+               '٣. اختر <strong class="text-supercellGold">«إضافة إلى الشاشة الرئيسية»</strong>.',
+               '٤. اضغط «إضافة»، وبعدها ارجع واضغط الزر تحت.']
+            : ['١. اضغط على قائمة المتصفح <strong class="text-supercellGold">⋮</strong> (فوق يمين).',
+               '٢. اختر <strong class="text-supercellGold">«تثبيت التطبيق»</strong> أو <strong class="text-supercellGold">«إضافة إلى الشاشة الرئيسية»</strong>.',
+               '٣. أكّد التثبيت، وبعدها ارجع واضغط الزر تحت.'];
+        el('install-steps-body').innerHTML = steps.map(s => `<div>${s}</div>`).join('');
+        el('install-steps-done').onclick = () => award(id);
+        el('install-steps-modal').classList.remove('hidden');
+    }
+    window.closeInstallSteps = () => el('install-steps-modal').classList.add('hidden');
+
+    async function award(id) {
+        const m = find(id);
+        if (!state.currentUser || !m || busy) return;
+        busy = true;
+        const reward = rew(m);
+        let out = 'err';
+        try {
+            await runTransaction(ref(db, 'users/' + dbKeyOf(state.currentUser.email)), (cur) => {
+                if (!cur) return cur;
+                if (cur.completedMissions && cur.completedMissions[id]) { out = 'done'; return; }
+                cur.xp = (cur.xp || 0) + reward;
+                cur.completedMissions = cur.completedMissions || {};
+                cur.completedMissions[id] = serverNow();
+                cur.earningsHistory = cur.earningsHistory || [];
+                cur.earningsHistory.push({ source: 'مهمة: ' + (m.title || ''), reward, timestamp: new Date().toLocaleString('en-CA', { hour12: false }) });
+                out = 'ok';
+                return cur;
+            });
+            closeInstallSteps();
+            if (out === 'ok') { launchConfetti(); showToast(`تمت إضافة ${reward} جوهرة إلى رصيدك 💎`); }
+            else if (out === 'done') showToast('استلمت جائزة هذه المهمة من قبل.', 'error');
+            else showToast('تعذر إتمام العملية، حاول مرة أخرى.', 'error');
+        } catch (e) {
+            showToast('تعذر إتمام العملية، تحقق من الاتصال.', 'error');
+        } finally {
+            busy = false;
+            pendingId = null;
+            renderMissions();
+        }
+    }
+
+    /* الضغطة الوحيدة: نافذة كروم → خطوات يدوية */
+    window.installMissionTap = async function (id) {
+        if (!state.currentUser) { openLoginModal(); return; }
+        if (isDone(id) || busy) return;
+        pendingId = id;
+        if (installed()) return award(id);
+        if (evt) {
+            const e = evt;
+            evt = null;
+            try {
+                e.prompt();
+                const choice = await e.userChoice;
+                if (choice && choice.outcome === 'accepted') return award(id);
+                showToast('تم إلغاء التثبيت.', 'error');
+                return;
+            } catch (err) {}
+        }
+        showSteps(id);
+    };
+
+    /* لو التثبيت صار من خارج الزر */
+    window.addEventListener('appinstalled', () => { evt = null; if (pendingId) award(pendingId); });
+
+    /* رسم بطاقات مهمة التثبيت بزر واحد */
+    function draw() {
+        const base = el('missions-list');
+        const box = el('install-list');
+        if (!base || !box) return;
+        box.innerHTML = installs().sort((a, b) => (isDone(a.id) ? 1 : 0) - (isDone(b.id) ? 1 : 0)).map(m => {
+            const id = esc(m.id);
+            const btn = !state.currentUser
+                ? `<button onclick="openLoginModal()" class="btn-gold w-full py-3 rounded-xl text-black font-black text-sm">سجّل الدخول للمشاركة</button>`
+                : isDone(m.id)
+                    ? `<div class="w-full py-3 rounded-xl text-center bg-emerald-950/50 border border-emerald-500/40 text-emerald-400 font-black text-sm">تم استلام الجائزة ✅</div>`
+                    : `<button onclick="installMissionTap('${id}')" class="btn-blue w-full py-3 rounded-xl text-black font-black text-sm"><i class="fa-solid fa-download ml-1"></i> ثبّت التطبيق واستلم ${rew(m)} جوهرة</button>`;
+            return `<div class="panel-card p-3 flex flex-col gap-2.5 animate-box-in">
+                <div class="relative w-full rounded-xl overflow-hidden border-2 border-supercellGold/40 bg-black/50 flex items-center justify-center" style="height:120px">
+                    ${m.thumbUrl
+                        ? `<img src="${esc(m.thumbUrl)}" alt="" class="absolute inset-0 w-full h-full object-cover" onerror="this.remove()">`
+                        : `<div class="absolute inset-0 bg-gradient-to-br from-purple-800 via-indigo-900 to-black"></div><span class="relative text-5xl">📲</span>`}
+                    <span class="absolute top-2 left-2 bg-black/75 border border-supercellBlue px-2.5 py-1 rounded-full text-xs font-black text-supercellBlue">💎 +${rew(m)}</span>
+                </div>
+                <h4 class="font-black text-sm text-white">${esc(m.title)}</h4>
+                <p class="text-xs text-gray-300 leading-relaxed whitespace-pre-line">${esc(m.desc || 'ثبّت الموقع كتطبيق على جهازك واحصل على جواهر مجانية.')}</p>
+                ${btn}
+            </div>`;
+        }).join('');
+    }
+
+    const prev = window.renderMissions;
+    window.renderMissions = function () { prev(); draw(); };
+    renderMissions();
+})();
+/* ===== END INSTALL MISSION v2 ===== */
 renderAnnouncement();
 renderWeeklyEvent();
 renderEventBar();
