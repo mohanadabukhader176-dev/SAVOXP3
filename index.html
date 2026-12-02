@@ -5817,6 +5817,423 @@ window.renderHeaderLogo = function () {
     };
 })();
 /* ===== END NATIVE GOOGLE LOGIN ===== */
+        /* ===== SAVO PATCH: clan requirement + install mission + no circle (paste once, nothing to delete) ===== */
+    /* ===== CLAN JOIN MISSIONS (added block) ===== */
+(function () {
+    const css = document.createElement('style');
+    css.textContent = `
+    .clan-card { border-radius: 18px; padding: 12px; display: flex; flex-direction: column; gap: 10px; border: 3px solid; box-shadow: 0 6px 0 rgba(0,0,0,.5); }
+    .clan-cr { background: linear-gradient(160deg,#1d4f91,#0d2147); border-color: #5aa9ff; }
+    .clan-coc { background: linear-gradient(160deg,#5b4a32,#2a2116); border-color: #c9a66b; }
+    .clan-banner { height: 120px; border-radius: 12px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; font-size: 56px; background: radial-gradient(circle, rgba(255,255,255,.25), rgba(0,0,0,.35) 70%); }
+    .clan-banner img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .clan-btn { width: 100%; padding: 12px; border-radius: 12px; font-weight: 900; font-size: 16px; color: #fff; text-shadow: 0 2px 0 rgba(0,0,0,.55); border: 2px solid #1b1b1b; }
+    .clan-btn:active { transform: translateY(3px); }
+    .clan-green { background: linear-gradient(#d4f77a 0%,#8fd12f 48%,#6cb51c 52%,#5aa012 100%); box-shadow: inset 0 2px 0 rgba(255,255,255,.6), 0 4px 0 #2f5c08; }
+    .clan-gold { background: linear-gradient(#ffe58a 0%,#ffc42e 48%,#f5a80c 52%,#e29300 100%); box-shadow: inset 0 2px 0 rgba(255,255,255,.6), 0 4px 0 #8a5200; }
+    .clan-btn:disabled { filter: grayscale(1); opacity: .6; }
+    #clan-list { display: none !important; }`;
+    document.head.appendChild(css);
+
+    const DEFAULT_PLEDGE = 'أتعهد إذا انضميت إني ما أغادر القبيلة، وأضل معكم وأشارك بالحرب.';
+    const ULTIMATE_LEAGUE = 10; // بطل مطلق = الليغ رقم 10 بمسار الأساطير
+    const checks = {}, agreed = new Set(), busy = new Set();
+    const clans = () => (state.missions || []).filter(m => m.type === 'clan');
+    const find = (id) => clans().find(m => m.id === id);
+    const userKey = () => dbKeyOf(state.currentUser.email);
+    const myTag = () => state.currentUser && (state.currentUser.game || 'cr') === 'cr' ? normalizeTag(state.currentUser.tag) : '';
+    const isDone = (id) => !!(state.currentUser && state.currentUser.completedMissions && state.currentUser.completedMissions[id]);
+    const started = (id) => {
+        const p = state.currentUser && state.currentUser.missionProgress && state.currentUser.missionProgress[id];
+        return p ? Number(p.startedAt) : 0;
+    };
+
+    /* ===== شرط الانضمام: كؤوس أو بطل مطلق ===== */
+    const isUltimateMode = (m) => m.reqType === 'ultimate';
+    const leagueOf = (p) => {
+        const r = (p && (p.currentPathOfLegendSeasonResult || p.currentPathOfLegend)) || {};
+        return Number(r.leagueNumber || 0);
+    };
+    const meets = (m, p) => isUltimateMode(m)
+        ? leagueOf(p) >= ULTIMATE_LEAGUE
+        : Number((p && p.trophies) || 0) >= Number(m.minTrophies || 0);
+    const reqText = (m) => isUltimateMode(m)
+        ? 'الشرط: بطل مطلق بهذا الموسم'
+        : (Number(m.minTrophies || 0) ? `الشرط: ${Number(m.minTrophies).toLocaleString()} كأس وفوق` : '');
+
+    /* ===== واجهة المتابع ===== */
+    function actions(m) {
+        const cr = m.game !== 'coc';
+        const color = cr ? 'clan-gold' : 'clan-green';
+        const id = esc(m.id);
+        const wait = busy.has(m.id) ? 'disabled' : '';
+        if (!state.currentUser) return `<button class="clan-btn ${color}" onclick="openLoginModal()">سجّل الدخول للانضمام</button>`;
+        if (isDone(m.id)) return `<div class="text-center text-emerald-300 font-black text-sm">تم استلام الجائزة ✅</div>
+            <button class="clan-btn ${color}" onclick="clanOpen('${id}')">افتح القبيلة</button>`;
+
+        let info = '';
+        if (cr) {
+            const tag = myTag();
+            if (!tag) return `<div class="text-center text-xs text-white">لازم تكون لعبتك كلاش رويال وتاغك مضاف من «تعديل الحساب».</div>`;
+            const c = checks[m.id];
+            const check = (label) => `<button class="clan-btn clan-gold" ${wait} onclick="clanCheck('${id}')">${busy.has(m.id) ? 'جاري التحقق...' : label}</button>`;
+            if (!c || c.tag !== tag) return check(isUltimateMode(m) ? 'تحقق من مستواي' : 'تحقق من كؤوسي');
+            if (!c.ok) {
+                const why = isUltimateMode(m)
+                    ? `هاي المهمة لأبطال «بطل مطلق» بس، وانت حالياً مو واصل هالمستوى بهذا الموسم.`
+                    : `كؤوسك حالياً ${c.trophies.toLocaleString()} 🏆<br>لازم توصل ${Number(m.minTrophies).toLocaleString()} كأس لتقدر تنضم وتتمم المهمة.`;
+                return `<div class="bg-red-950/70 border border-red-400 rounded-xl p-3 text-center text-xs text-white font-bold leading-relaxed">${why}</div>${check('تحقق مرة تانية')}`;
+            }
+            info = isUltimateMode(m)
+                ? `<div class="text-center text-xs text-emerald-300 font-black">انت بطل مطلق ✅ بتقدر تنضم</div>`
+                : `<div class="text-center text-xs text-emerald-300 font-black">كؤوسك ${c.trophies.toLocaleString()} 🏆 بتقدر تنضم ✅</div>`;
+        }
+
+        const ok = agreed.has(m.id) || started(m.id);
+        return `${info}
+            <label class="flex items-start gap-2 bg-black/40 rounded-xl p-3 text-xs text-white leading-relaxed cursor-pointer">
+                <input type="checkbox" class="mt-1 w-4 h-4 shrink-0" ${ok ? 'checked' : ''} onchange="clanAgree('${id}', this.checked)">
+                <span>${esc(m.pledge || DEFAULT_PLEDGE)}</span>
+            </label>
+            <button class="clan-btn ${color}" ${ok ? '' : 'disabled'} onclick="clanJoin('${id}')">انضم الآن</button>
+            ${started(m.id) ? `<button class="btn-gold w-full py-3 rounded-xl text-black font-black text-sm" ${wait} onclick="clanClaim('${id}')">${busy.has(m.id) ? 'جاري التحقق...' : `انضميت، استلم ${Number(m.reward)} جوهرة 💎`}</button>` : ''}`;
+    }
+
+    function draw() {
+        const base = el('missions-list');
+        if (!base) return;
+        let box = el('clan-list2');
+        if (!box) {
+            base.insertAdjacentHTML('afterend', '<div id="clan-list2" class="flex flex-col gap-3"></div>');
+            box = el('clan-list2');
+        }
+        const list = clans().sort((a, b) => (isDone(a.id) ? 1 : 0) - (isDone(b.id) ? 1 : 0));
+        [...base.children].forEach(c => { if (c.textContent.includes('لا توجد مهام')) c.style.display = list.length ? 'none' : ''; });
+        box.innerHTML = list.map(m => {
+            const cr = m.game !== 'coc';
+            const req = cr ? reqText(m) : '';
+            return `<div class="clan-card ${cr ? 'clan-cr' : 'clan-coc'}">
+                <div class="clan-banner">
+                    ${m.thumbUrl ? `<img src="${esc(m.thumbUrl)}" alt="" onerror="this.remove()">` : `<span>${cr ? '👑' : '🏰'}</span>`}
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                    <h4 class="font-black text-base text-white">${esc(m.title)}</h4>
+                    <span class="bg-black/60 rounded-full px-3 py-1 text-xs font-black text-supercellBlue shrink-0">💎 +${Number(m.reward)}</span>
+                </div>
+                <div class="text-xs text-supercellGold font-bold">${cr ? 'كلاش رويال' : 'كلاش أوف كلانس'}${req ? ' • ' + req : ''}</div>
+                ${m.desc ? `<p class="text-xs text-gray-100 leading-relaxed whitespace-pre-line">${esc(m.desc)}</p>` : ''}
+                ${actions(m)}
+            </div>`;
+        }).join('');
+    }
+
+    const prevRender = window.renderMissions;
+    window.renderMissions = function () {
+        const all = state.missions;
+        state.missions = all.filter(m => m.type !== 'clan');
+        try { prevRender(); } finally { state.missions = all; }
+        draw();
+    };
+
+    window.clanAgree = (id, on) => { on ? agreed.add(id) : agreed.delete(id); draw(); };
+    window.clanOpen = (id) => { const m = find(id); if (m) window.open(safeUrl(m.url), '_blank', 'noopener'); };
+
+    window.clanCheck = async function (id) {
+        const m = find(id);
+        const tag = myTag();
+        if (!m || !tag || busy.has(id)) return;
+        busy.add(id); draw();
+        const res = await verifyAndFetchCrPlayer(tag);
+        busy.delete(id);
+        if (res.ok) checks[id] = { tag, trophies: Number(res.data.trophies || 0), ok: meets(m, res.data) };
+        else showToast(res.error, 'error');
+        draw();
+    };
+
+    window.clanJoin = async function (id) {
+        const m = find(id);
+        if (!state.currentUser || !m) return;
+        /* منع فتح رابط القبيلة قبل اجتياز الشرط */
+        if (m.game !== 'coc' && !isDone(id)) {
+            const c = checks[id];
+            if (!c || c.tag !== myTag() || !c.ok) { showToast('لازم تتحقق من الشرط أولاً.', 'error'); return; }
+        }
+        clanOpen(id);
+        if (isDone(id) || started(id)) return;
+        try {
+            await set(ref(db, 'users/' + userKey() + '/missionProgress/' + id), { startedAt: serverNow() });
+        } catch (e) { showToast('تعذر بدء المهمة، حاول مرة أخرى.', 'error'); }
+    };
+
+    window.clanClaim = async function (id) {
+        const m = find(id);
+        if (!state.currentUser || !m || busy.has(id)) return;
+        const cr = m.game !== 'coc';
+        if (!cr && serverNow() - started(id) < 30000) { showToast('استنى شوي بعد الانضمام وجرب مرة تانية.', 'error'); return; }
+        busy.add(id); draw();
+        try {
+            if (cr) {
+                const res = await verifyAndFetchCrPlayer(myTag());
+                if (!res.ok) { showToast(res.error, 'error'); return; }
+                /* نتأكد من الشرط وقت الاستلام كمان */
+                if (!meets(m, res.data)) {
+                    showToast(isUltimateMode(m) ? 'هاي المهمة لأبطال «بطل مطلق» بس.' : 'كؤوسك أقل من الحد المطلوب لهاي المهمة.', 'error');
+                    return;
+                }
+                if (normalizeTag(res.data.clan && res.data.clan.tag) !== m.clanTag) {
+                    showToast('لسا مو مبين إنك بالقبيلة. إذا انضميت هلأ، استنى دقيقة وجرب.', 'error');
+                    return;
+                }
+            }
+            const reward = Number(m.reward);
+            let out = 'err';
+            await runTransaction(ref(db, 'users/' + userKey()), (cur) => {
+                if (!cur) return cur;
+                if (cur.completedMissions && cur.completedMissions[id]) { out = 'done'; return; }
+                cur.xp = (cur.xp || 0) + reward;
+                cur.completedMissions = cur.completedMissions || {};
+                cur.completedMissions[id] = serverNow();
+                if (cur.missionProgress) delete cur.missionProgress[id];
+                cur.earningsHistory = cur.earningsHistory || [];
+                cur.earningsHistory.push({ source: 'مهمة: ' + (m.title || ''), reward, timestamp: new Date().toLocaleString('en-CA', { hour12: false }) });
+                out = 'ok';
+                return cur;
+            });
+            if (out === 'ok') { launchConfetti(); showToast(`تمت إضافة ${reward} جوهرة إلى رصيدك 💎`); }
+            else if (out === 'done') showToast('استلمت جائزة هذه المهمة من قبل.', 'error');
+        } catch (e) {
+            showToast('تعذر إتمام العملية، حاول مرة أخرى.', 'error');
+        } finally {
+            busy.delete(id);
+            renderMissions();
+        }
+    };
+
+    /* ===== لوحة الأدمن ===== */
+    const oldOpt = el('mission-type').querySelector('option[value="clan"]');
+    if (oldOpt) oldOpt.remove();
+    const oldClanBox = el('mission-opts-clan');
+    if (oldClanBox) oldClanBox.remove();
+    el('mission-type').insertAdjacentHTML('beforeend', '<option value="clan">انضمام لقبيلة</option>');
+    const field = 'bg-black/60 border border-supercellCardBorder rounded px-2.5 py-1.5 text-xs text-white';
+    el('mission-opts-task').insertAdjacentHTML('afterend', `
+    <div id="mission-opts-clan" class="hidden flex flex-col gap-2 border border-supercellGold/50 rounded p-2">
+        <p class="text-[10px] text-supercellGold">حط رابط دعوة القبيلة بخانة «رابط المهمة»، وصورة القبيلة (اختياري) بخانة «الصورة المصغرة».</p>
+        <select id="mclan-game" class="${field}">
+            <option value="cr">كلاش رويال</option>
+            <option value="coc">كلاش أوف كلانس</option>
+        </select>
+        <label class="text-[10px] text-supercellBlue font-bold">شرط الانضمام (كلاش رويال):</label>
+        <select id="mclan-req" onchange="clanReqChange()" class="${field}">
+            <option value="trophies">حسب عدد الكؤوس</option>
+            <option value="ultimate">بطل مطلق بهذا الموسم</option>
+        </select>
+        <input type="number" id="mclan-min" min="0" placeholder="أقل عدد كؤوس (مثال: 14000)" class="${field}">
+        <input type="text" id="mclan-tag" dir="ltr" placeholder="تاغ القبيلة (كلاش رويال)" class="${field}">
+        <textarea id="mclan-pledge" rows="3" placeholder="رسالة التعهد" class="${field}"></textarea>
+    </div>`);
+
+    window.clanReqChange = function () {
+        el('mclan-min').classList.toggle('hidden', el('mclan-req').value === 'ultimate');
+    };
+
+    const prevType = window.missionTypeChange;
+    window.missionTypeChange = function () {
+        prevType();
+        const clan = el('mission-type').value === 'clan';
+        el('mission-opts-clan').classList.toggle('hidden', !clan);
+        if (clan) {
+            el('mission-opts-task').classList.add('hidden');
+            el('mission-opts-video').classList.add('hidden');
+        }
+        clanReqChange();
+    };
+
+    const prevOpen = window.openMissionModal;
+    window.openMissionModal = function (id = null) {
+        prevOpen(id);
+        const m = (id && find(id)) || {};
+        el('mclan-game').value = m.game || 'cr';
+        el('mclan-req').value = m.reqType || 'trophies';
+        el('mclan-min').value = m.minTrophies || '';
+        el('mclan-tag').value = m.clanTag || '';
+        el('mclan-pledge').value = m.pledge || DEFAULT_PLEDGE;
+        missionTypeChange();
+    };
+
+    const prevSave = window.saveMission;
+    window.saveMission = function () {
+        if (el('mission-type').value !== 'clan') return prevSave();
+        const title = el('mission-title').value.trim();
+        const url = el('mission-url').value.trim();
+        const reward = Number(el('mission-reward').value);
+        const game = el('mclan-game').value;
+        const reqType = el('mclan-req').value === 'ultimate' ? 'ultimate' : 'trophies';
+        const minTrophies = Number(el('mclan-min').value) || 0;
+        let clanTag = el('mclan-tag').value.trim();
+        if (!clanTag) {
+            try { clanTag = new URL(url).searchParams.get('tag') || ''; } catch (e) {}
+        }
+        clanTag = normalizeTag(clanTag);
+        if (!title || !url || !(reward > 0)) { showToast('أدخل العنوان ورابط القبيلة وعدد الجواهر.', 'error'); return; }
+        if (game === 'cr' && !clanTag) { showToast('أدخل تاغ القبيلة.', 'error'); return; }
+        if (game === 'cr' && reqType === 'trophies' && !(minTrophies > 0)) { showToast('أدخل أقل عدد كؤوس مطلوب.', 'error'); return; }
+        const id = el('edit-mission-id').value.trim() || ('mission_' + Date.now());
+        set(ref(db, 'missions/' + id), {
+            id, type: 'clan', game, title, url, reward, clanTag, reqType,
+            desc: el('mission-desc').value.trim(),
+            thumbUrl: el('mission-thumb').value.trim(),
+            minTrophies: reqType === 'trophies' ? minTrophies : 0,
+            pledge: el('mclan-pledge').value.trim()
+        }).then(() => { closeMissionModal(); showToast('تم حفظ المهمة بنجاح!'); })
+          .catch(() => showToast('حدث خطأ أثناء الحفظ.', 'error'));
+    };
+
+    renderMissions();
+})();
+/* ===== END CLAN JOIN MISSIONS ===== */
+
+    /* ===== INSTALL APP MISSION (added block) ===== */
+(function () {
+    const isInstalledNow = () =>
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.navigator.standalone === true ||
+        !!window.nativine || /; wv\)/.test(navigator.userAgent);
+
+    const installs = () => (state.missions || []).filter(m => m.type === 'install');
+    const findI = (id) => installs().find(m => m.id === id);
+    const isDone = (id) => !!(state.currentUser && state.currentUser.completedMissions && state.currentUser.completedMissions[id]);
+    const num = (v, d) => { const n = Number(v); return isFinite(n) && n > 0 ? n : d; };
+    let busy = false;
+
+    function actions(m) {
+        const id = esc(m.id);
+        if (!state.currentUser) return `<button onclick="openLoginModal()" class="btn-gold w-full py-3 rounded-xl text-black font-black text-sm">سجّل الدخول للمشاركة</button>`;
+        if (isDone(m.id)) return `<div class="w-full py-3 rounded-xl text-center bg-emerald-950/50 border border-emerald-500/40 text-emerald-400 font-black text-sm">تم استلام الجائزة ✅</div>`;
+        if (isInstalledNow()) {
+            return `<div class="text-center text-xs text-emerald-300 font-black">التطبيق مثبّت عندك ✅</div>
+                <button onclick="claimInstallMission('${id}')" ${busy ? 'disabled' : ''} class="btn-gold w-full py-3 rounded-xl text-black font-black text-sm animate-pill-pop">🎁 استلم ${num(m.reward, 3)} جوهرة</button>`;
+        }
+        return `<button onclick="installApp()" class="btn-blue w-full py-3 rounded-xl text-black font-black text-sm"><i class="fa-solid fa-download ml-1"></i> ثبّت الموقع كتطبيق</button>
+            <div class="bg-black/40 border border-supercellCardBorder rounded-xl p-3 text-[11px] text-gray-200 leading-relaxed">
+                بعد التثبيت <strong class="text-supercellGold">افتح التطبيق من الشاشة الرئيسية</strong> وادخل على هاي المهمة واضغط «استلم».
+            </div>`;
+    }
+
+    function draw() {
+        const base = el('missions-list');
+        if (!base) return;
+        let box = el('install-list');
+        if (!box) {
+            base.insertAdjacentHTML('afterend', '<div id="install-list" class="flex flex-col gap-3"></div>');
+            box = el('install-list');
+        }
+        const list = installs().sort((a, b) => (isDone(a.id) ? 1 : 0) - (isDone(b.id) ? 1 : 0));
+        [...base.children].forEach(c => { if (c.textContent.includes('لا توجد مهام')) c.style.display = (list.length || clansExist()) ? 'none' : ''; });
+        box.innerHTML = list.map(m => `
+            <div class="panel-card p-3 flex flex-col gap-2.5 animate-box-in">
+                <div class="relative w-full rounded-xl overflow-hidden border-2 border-supercellGold/40 bg-black/50 flex items-center justify-center" style="height:120px">
+                    ${m.thumbUrl
+                        ? `<img src="${esc(m.thumbUrl)}" alt="" class="absolute inset-0 w-full h-full object-cover" onerror="this.remove()">`
+                        : `<div class="absolute inset-0 bg-gradient-to-br from-purple-800 via-indigo-900 to-black"></div><span class="relative text-5xl">📲</span>`}
+                    <span class="absolute top-2 left-2 bg-black/75 border border-supercellBlue px-2.5 py-1 rounded-full text-xs font-black text-supercellBlue">💎 +${num(m.reward, 3)}</span>
+                </div>
+                <h4 class="font-black text-sm text-white">${esc(m.title)}</h4>
+                <p class="text-xs text-gray-300 leading-relaxed whitespace-pre-line">${esc(m.desc || 'ثبّت الموقع كتطبيق على جهازك واحصل على جواهر مجانية.')}</p>
+                ${actions(m)}
+            </div>`).join('');
+    }
+    const clansExist = () => (state.missions || []).some(m => m.type === 'clan');
+
+    const prevRender = window.renderMissions;
+    window.renderMissions = function () {
+        const all = state.missions;
+        state.missions = all.filter(m => m.type !== 'install');
+        try { prevRender(); } finally { state.missions = all; }
+        draw();
+    };
+
+    window.claimInstallMission = async function (id) {
+        const m = findI(id);
+        if (!state.currentUser || !m || busy) return;
+        if (!isInstalledNow()) { showToast('افتح التطبيق من الشاشة الرئيسية أولاً ثم استلم.', 'error'); return; }
+        busy = true; draw();
+        const reward = num(m.reward, 3);
+        let out = 'err';
+        try {
+            await runTransaction(ref(db, 'users/' + dbKeyOf(state.currentUser.email)), (cur) => {
+                if (!cur) return cur;
+                if (cur.completedMissions && cur.completedMissions[id]) { out = 'done'; return; }
+                cur.xp = (cur.xp || 0) + reward;
+                cur.completedMissions = cur.completedMissions || {};
+                cur.completedMissions[id] = serverNow();
+                cur.earningsHistory = cur.earningsHistory || [];
+                cur.earningsHistory.push({ source: 'مهمة: ' + (m.title || ''), reward, timestamp: new Date().toLocaleString('en-CA', { hour12: false }) });
+                out = 'ok';
+                return cur;
+            });
+            if (out === 'ok') { launchConfetti(); showToast(`تمت إضافة ${reward} جوهرة إلى رصيدك 💎`); }
+            else if (out === 'done') showToast('استلمت جائزة هذه المهمة من قبل.', 'error');
+            else showToast('تعذر إتمام العملية، حاول مرة أخرى.', 'error');
+        } catch (e) {
+            showToast('تعذر إتمام العملية، تحقق من الاتصال.', 'error');
+        } finally {
+            busy = false;
+            renderMissions();
+        }
+    };
+
+    /* بعد التثبيت مباشرة: تنبيه واضح للمتابع */
+    window.addEventListener('appinstalled', () => {
+        if (installs().length && state.currentUser && !installs().every(m => isDone(m.id))) {
+            showToast('تم التثبيت! افتح التطبيق من الشاشة الرئيسية لاستلام جائزتك 🎁');
+        }
+        renderMissions();
+    });
+    window.matchMedia('(display-mode: standalone)').addEventListener('change', () => renderMissions());
+
+    /* ===== لوحة الأدمن ===== */
+    el('mission-type').insertAdjacentHTML('beforeend', '<option value="install">تثبيت الموقع كتطبيق</option>');
+
+    const prevType = window.missionTypeChange;
+    window.missionTypeChange = function () {
+        prevType();
+        const inst = el('mission-type').value === 'install';
+        const urlBox = el('mission-url').parentElement;
+        if (urlBox) urlBox.classList.toggle('hidden', inst);
+        if (inst) {
+            ['mission-opts-video', 'mission-opts-task', 'mission-opts-clan'].forEach(i => { const x = el(i); if (x) x.classList.add('hidden'); });
+        }
+    };
+
+    const prevSave = window.saveMission;
+    window.saveMission = function () {
+        if (el('mission-type').value !== 'install') return prevSave();
+        const title = el('mission-title').value.trim();
+        const reward = Number(el('mission-reward').value);
+        if (!title || !(reward > 0)) { showToast('أدخل عنوان المهمة وعدد الجواهر.', 'error'); return; }
+        const id = el('edit-mission-id').value.trim() || ('mission_' + Date.now());
+        set(ref(db, 'missions/' + id), {
+            id, type: 'install', title, reward, url: '',
+            desc: el('mission-desc').value.trim(),
+            thumbUrl: el('mission-thumb').value.trim()
+        }).then(() => { closeMissionModal(); showToast('تم حفظ المهمة بنجاح!'); })
+          .catch(() => showToast('حدث خطأ أثناء الحفظ.', 'error'));
+    };
+
+    renderMissions();
+})();
+/* ===== END INSTALL APP MISSION ===== */
+
+    /* ===== REMOVE CIRCLE FROM MISSION IMAGE (added block) ===== */
+(function () {
+    const strip = () => document.querySelectorAll('#missions-list div.absolute.inset-0.flex.items-center.justify-center').forEach(d => d.remove());
+    const prev = window.renderMissions;
+    window.renderMissions = function () { prev(); strip(); };
+    renderMissions();
+})();
+/* ===== END REMOVE CIRCLE ===== */
+
 renderAnnouncement();
 renderWeeklyEvent();
 renderEventBar();
