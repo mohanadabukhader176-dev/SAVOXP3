@@ -6361,6 +6361,189 @@ window.renderHeaderLogo = function () {
     renderMissions();
 })();
 /* ===== END INSTALL MISSION v2 ===== */
+    /* ===== GAME CARDS v2 + ONBOARDING (added block) ===== */
+(function () {
+    const G = {
+        cr: { name: 'كلاش رويال', icon: '👑', bg: 'linear-gradient(160deg,#2f7de1,#0b2559)', line: '#ffd54a' },
+        coc: { name: 'كلاش أوف كلانس', icon: '⚔️', bg: 'linear-gradient(160deg,#d32f2f,#4a0b0b)', line: '#ffb300' },
+        bs: { name: 'براول ستارز', icon: '⭐', bg: 'linear-gradient(160deg,#ffb300,#5b1a8e)', line: '#ffee58' },
+        hd: { name: 'هاي داي', icon: '🌾', bg: 'linear-gradient(160deg,#6fbf3a,#1f4d14)', line: '#ffe082' }
+    };
+    const css = document.createElement('style');
+    css.textContent = `
+    .gc{position:relative;overflow:hidden;border-radius:20px;border:3px solid;padding:14px;display:flex;flex-direction:column;gap:8px;box-shadow:0 7px 0 rgba(0,0,0,.45)}
+    .gc-mark{position:absolute;left:-14px;bottom:-18px;font-size:110px;opacity:.14;pointer-events:none}
+    .gc-logo{width:44px;height:44px;border-radius:12px;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;font-size:26px;overflow:hidden}
+    .gc-in{width:100%;background:rgba(0,0,0,.6);border:1px solid #53239e;border-radius:10px;padding:10px;color:#fff;text-align:center;font-size:16px}`;
+    document.head.appendChild(css);
+
+    const old = el('sv-games');
+    if (old) old.remove();
+    el('pro-content').insertAdjacentHTML('beforebegin', '<div id="sv-games2" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>');
+    document.body.insertAdjacentHTML('beforeend', '<div id="sv-ob-modal" class="fixed inset-0 z-[100] bg-black/95 flex items-center justify-center p-4 hidden"><div id="sv-ob" class="w-full max-w-sm"></div></div>');
+    const menuEdit = document.querySelector('#user-menu button[onclick="menuAction(\'edit\')"]');
+    if (menuEdit) menuEdit.insertAdjacentHTML('afterend', '<button class="menu-item m-extra" onclick="closeUserMenu(); gcAsk()"><i class="fa-solid fa-gamepad"></i> ألعابي</button>');
+
+    const key = () => 'users/' + dbKeyOf(state.currentUser.email);
+    const plays = (u, g) => u.playsGames ? u.playsGames[g] : undefined;
+    const tagOf = (u, g) => normalizeTag((u.gameTags && u.gameTags[g]) || ((u.game || 'cr') === g ? u.tag : ''));
+    const logo = (g) => {
+        const url = (state.settings.gameIcons || {})[g];
+        return `<div class="gc-logo">${url ? `<img src="${esc(url)}" alt="" class="w-full h-full object-contain">` : G[g].icon}</div>`;
+    };
+    const fetchPlayer = async (g, tag) => {
+        const r = await fetch(`${CR_WORKER_URL}?game=${g}&tag=${encodeURIComponent(tag)}`);
+        const d = await r.json();
+        if (!r.ok || !d.name) throw new Error();
+        return d;
+    };
+    const cache = {};
+    const load = (g, tag) => {
+        const k = g + tag;
+        if (!cache[k]) {
+            cache[k] = { wait: true };
+            fetchPlayer(g, tag).then(d => cache[k] = { d }).catch(() => cache[k] = { fail: true }).then(draw);
+        }
+        return cache[k];
+    };
+
+    /* ===== البطاقات ===== */
+    const row = (a, b) => `<div class="relative flex justify-between gap-2 bg-black/35 rounded-lg px-3 py-2 text-xs"><span class="text-gray-200">${a}</span><strong class="text-white truncate" dir="auto">${esc(b)}</strong></div>`;
+    const link = (fn, text) => `<button onclick="${fn}" class="relative text-[11px] text-white underline">${text}</button>`;
+    function locked(g) {
+        return `<div class="relative">
+            <div style="filter:blur(5px)" class="flex flex-col gap-2">${row('الاسم', 'لاعب مجهول')}${row('المستوى', '??')}${row('الكؤوس', '????')}</div>
+            <div class="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center">
+                <span class="text-2xl">🔒</span>
+                <button onclick="gcAsk('${g}')" class="btn-gold px-4 py-2 rounded-lg text-black font-black text-xs">سجّل حسابك لتفتح البطاقة ومزاياها</button>
+                <span class="text-[10px] text-white">أو من القائمة ← ألعابي</span>
+            </div></div>`;
+    }
+    function body(u, g) {
+        if (plays(u, g) === false) return locked(g);
+        if (g === 'hd') {
+            const h = u.hayday;
+            return h ? row('اسم المزرعة', h.name) + row('المستوى', h.level) + link(`gcAsk('hd')`, 'تعديل') : locked(g);
+        }
+        const tag = tagOf(u, g);
+        if (!tag) return locked(g);
+        const s = load(g, tag);
+        if (s.wait) return '<div class="text-center py-4 text-white"><i class="fa-solid fa-spinner fa-spin"></i></div>';
+        if (s.fail) return `<div class="relative text-center text-xs text-white">تعذر جلب البيانات</div>${link(`gcRetry('${g}')`, 'إعادة المحاولة')}${link(`gcAsk('${g}')`, 'تعديل التاغ')}`;
+        const d = s.d, club = g === 'bs' ? d.club : d.clan;
+        return row('الاسم', d.name)
+            + (g === 'coc' ? row('قاعة المدينة', d.townHallLevel) : '')
+            + row('المستوى', d.expLevel || '-')
+            + row('الكؤوس', Number(d.trophies || 0).toLocaleString())
+            + row(g === 'bs' ? 'النادي' : 'القبيلة', (club && club.name) || 'لا يوجد')
+            + link(`gcAsk('${g}')`, 'تعديل');
+    }
+    let last = '';
+    function draw() {
+        const box = el('sv-games2'), u = state.currentUser;
+        const html = !u ? '' : Object.keys(G).map(g => `<div class="gc" style="background:${G[g].bg};border-color:${G[g].line}">
+            <span class="gc-mark">${G[g].icon}</span>
+            <div class="relative flex items-center gap-2">${logo(g)}<h4 class="font-black text-base text-white game-badge">${G[g].name}</h4></div>
+            ${body(u, g)}</div>`).join('');
+        if (html !== last) box.innerHTML = last = html;
+    }
+    window.gcRetry = (g) => { delete cache[g + tagOf(state.currentUser, g)]; draw(); };
+
+    /* ===== السؤال ===== */
+    let queue = [], i = 0, answers = {}, forced = false, owner = '';
+    const shell = (g, inner) => {
+        el('sv-ob').innerHTML = `<div class="gc text-center" style="background:${G[g].bg};border-color:${G[g].line};max-height:90dvh;overflow-y:auto">
+            <div class="flex justify-center">${logo(g)}</div>
+            <div class="text-[11px] text-white">${i + 1} / ${queue.length}</div>${inner}
+            ${forced ? '' : '<button onclick="gcClose()" class="text-xs text-white underline">إغلاق</button>'}</div>`;
+    };
+    const ask = () => {
+        const g = queue[i];
+        shell(g, `<h3 class="font-black text-lg text-white">هل تلعب ${G[g].name}؟</h3>
+            <button onclick="gcYes()" class="btn-gold py-3 rounded-xl text-black font-black">نعم</button>
+            <button onclick="gcNo()" class="py-3 rounded-xl bg-black/50 text-white font-black">لا</button>`);
+    };
+    window.gcYes = () => {
+        const g = queue[i], u = state.currentUser;
+        const h = u.hayday || {};
+        shell(g, (g === 'hd'
+            ? `<input id="gc-a" class="gc-in" maxlength="30" placeholder="اسم مزرعتك" value="${esc(h.name || '')}"><input id="gc-b" class="gc-in" type="number" min="1" placeholder="مستوى المزرعة" value="${esc(h.level || '')}">`
+            : `<input id="gc-a" class="gc-in" dir="ltr" maxlength="16" placeholder="#TAG" value="${esc(tagOf(u, g) ? '#' + tagOf(u, g) : '')}"><div class="text-xs text-white">حط تاغ حسابك في ${G[g].name}</div>`)
+            + `<button id="gc-ok" onclick="gcConfirm()" class="btn-gold py-3 rounded-xl text-black font-black">تأكيد</button>
+               <button onclick="gcBack()" class="text-xs text-white underline">رجوع</button>`);
+    };
+    window.gcBack = () => ask();
+    window.gcNo = () => { answers[queue[i]] = false; next(); };
+    window.gcConfirm = async () => {
+        const g = queue[i], btn = el('gc-ok');
+        if (g === 'hd') {
+            const name = el('gc-a').value.trim(), level = Number(el('gc-b').value);
+            if (!name || !(level > 0)) return showToast('اكتب اسم المزرعة ومستواها.', 'error');
+            answers.hd = { name, level };
+            return next();
+        }
+        const tag = normalizeTag(el('gc-a').value);
+        if (!tag) return showToast('اكتب التاغ.', 'error');
+        btn.disabled = true;
+        btn.textContent = 'جاري التحقق...';
+        try {
+            cache[g + tag] = { d: await fetchPlayer(g, tag) };
+            answers[g] = '#' + tag;
+            next();
+        } catch (e) {
+            btn.disabled = false;
+            btn.textContent = 'تأكيد';
+            showToast('ما قدرنا نلاقي هالتاغ، تأكد منه.', 'error');
+        }
+    };
+    async function next() {
+        if (++i < queue.length) return ask();
+        const patch = { gamesAsked: true };
+        Object.entries(answers).forEach(([g, v]) => {
+            patch['playsGames/' + g] = v !== false;
+            patch[g === 'hd' ? 'hayday' : 'gameTags/' + g] = v || null;
+        });
+        try {
+            await update(ref(db, key()), patch);
+            const u = state.currentUser;
+            u.gamesAsked = true;
+            u.playsGames = { ...u.playsGames };
+            u.gameTags = { ...u.gameTags };
+            Object.entries(answers).forEach(([g, v]) => {
+                u.playsGames[g] = v !== false;
+                if (g === 'hd') u.hayday = v || null; else u.gameTags[g] = v || null;
+            });
+            window.gcClose();
+            draw();
+            showToast('تم حفظ ألعابك ✅');
+        } catch (e) {
+            i--;
+            showToast('تعذر الحفظ، جرب مرة تانية.', 'error');
+            ask();
+        }
+    }
+    window.gcClose = () => el('sv-ob-modal').classList.add('hidden');
+    window.gcAsk = (g, must = false) => {
+        if (!state.currentUser) return openLoginModal();
+        queue = g ? [g] : Object.keys(G);
+        i = 0; answers = {}; forced = must; owner = state.currentUser.email;
+        ask();
+        el('sv-ob-modal').classList.remove('hidden');
+    };
+
+    setInterval(() => {
+        draw();
+        const u = state.currentUser, m = el('sv-ob-modal');
+        const open = !m.classList.contains('hidden');
+        if (open && (!u || u.email !== owner)) return window.gcClose();
+        if (open || !u || !usersLoaded || u.gamesAsked) return;
+        const wait = ['maintenance-modal', 'force-tag-modal', 'google-profile-modal', 'tour']
+            .some(id => el(id) && !el(id).classList.contains('hidden'));
+        if (!wait) window.gcAsk(null, true);
+    }, 1000);
+    draw();
+})();
+/* ===== END GAME CARDS v2 ===== */
 renderAnnouncement();
 renderWeeklyEvent();
 renderEventBar();
