@@ -6728,6 +6728,230 @@ window.renderHeaderLogo = function () {
     btn.insertAdjacentHTML('afterend', '<button onclick="logoutUser()" class="w-full py-2 rounded-xl border border-supercellCardBorder text-white font-black text-xs">تسجيل خروج</button>');
 })();
 /* ===== END MAINTENANCE LOGIN FIX ===== */
+ /* ===== FULL DATA VIEW + SEARCH + HD GALLERY (added block) ===== */
+(function () {
+    const css = document.createElement('style');
+    css.textContent = `.sv-hide{display:none!important}
+    .sv-c{background:linear-gradient(160deg,rgba(24,28,60,.96),rgba(10,12,30,.96));border:1px solid rgba(120,130,255,.28);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px}
+    .sv-t{background:rgba(0,0,0,.35);border:1px solid rgba(120,130,255,.2);border-radius:12px;padding:10px;text-align:center;min-width:0}
+    .sv-t small{display:block;font-size:11px;color:#9ca3af}.sv-t b{display:block;font-size:15px;color:#fff;margin-top:2px;word-break:break-word}
+    .svc{display:flex;flex-direction:column;align-items:center;min-width:0}
+    .svc img{width:100%;aspect-ratio:5/6;object-fit:contain}
+    .svc .lv{margin-top:-9px;background:#10182b;color:#fff;font-weight:900;font-size:12px;padding:1px 9px;border-radius:8px;position:relative}
+    .svc .lv.mx{background:#f5b730;color:#111}
+    .sv-b{padding:8px 14px;border-radius:12px;background:#10182b;border:1px solid rgba(120,130,255,.3);color:#9ca3af;font-weight:900;font-size:13px;white-space:nowrap}
+    .sv-b.on{color:#fff;border-color:#6b8cff;background:#1c2a5c}
+    .sv-in{flex:1;min-width:0;background:rgba(0,0,0,.55);border:1px solid #53239e;border-radius:12px;padding:10px;color:#fff;font-size:16px}`;
+    document.head.appendChild(css);
+    el('sv-acc').insertAdjacentHTML('afterend', '<div id="sv-full" class="flex flex-col gap-3 sv-hide"></div><div id="sv-hd" class="flex flex-col gap-3 sv-hide"></div>');
+
+    const N = (v) => Number(v || 0).toLocaleString();
+    const get = (o, p) => p.split('.').reduce((a, k) => a == null ? a : a[k], o);
+    const raw = (u) => { const m = /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+?)(?:\?.*)?$/.exec(String(u || '').trim()); return m ? `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}` : String(u || '').trim(); };
+    const ago = (t) => { const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)/.exec(t || ''); if (!m) return ''; const s = (Date.now() - Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6])) / 6e4; return s < 60 ? Math.round(s) + ' د' : s < 1440 ? Math.round(s / 60) + ' س' : Math.round(s / 1440) + ' يوم'; };
+    const J = async (u) => { const r = await fetch(u); if (!r.ok) throw 0; return r.json(); };
+    const U = (g, t, e) => `${CR_WORKER_URL}?game=${g}&tag=${encodeURIComponent(t)}${e ? '&endpoint=' + e : ''}`;
+    const pop = (root) => root && root.querySelectorAll('.panel-card,.pro-card,.sv-c,.gc,.clan-card').forEach((c, i) => { c.style.animation = 'none'; c.offsetWidth; c.style.animation = `boxPopIn .42s cubic-bezier(.22,1,.36,1) ${Math.min(i * .05, .4)}s both`; });
+
+    /* حركة الانتقال بين كل الصفحات */
+    const ps = window.switchTab;
+    window.switchTab = function (t) { ps(t); setTimeout(() => pop(el('tab-' + t)), 30); };
+
+    const S = {};
+    function ld(k, fn) {
+        const o = S[k];
+        if (o && (o.w || Date.now() - o.t < 12e4)) return o;
+        S[k] = { w: 1, t: Date.now(), d: o && o.d, log: o && o.log };
+        fn().then(r => S[k] = { ...r, t: Date.now() }).catch(() => S[k] = { f: 1, t: Date.now() }).then(() => draw());
+        return S[k];
+    }
+
+    const fs = { tab: 'ov', sort: 'rarity', left: false, q: '', cq: '' };
+    let lastG = '', lastSig = '';
+
+    const tiles = (d, list) => `<div class="grid grid-cols-2 gap-2">${list.map(([l, p]) => { const v = get(d, p); if (v == null || v === '') return ''; const n = typeof v === 'number'; return `<div class="sv-t"><small>${l}</small><b ${n ? `data-n="${v}"` : ''}>${n ? '0' : esc(v)}</b></div>`; }).join('')}</div>`;
+    const bar = (l, r, pct, c) => `<div><div class="flex justify-between text-xs text-white mb-1"><span>${l}</span><span class="text-gray-300">${r}</span></div><div class="h-2 rounded-full bg-black/50 overflow-hidden"><div class="h-full rounded-full" data-w="${pct}" style="background:${c || 'linear-gradient(90deg,#22d3ee,#fbbf24)'}"></div></div></div>`;
+    const items = (title, arr) => arr && arr.length ? `<div class="sv-c"><h5 class="font-black text-sm text-supercellGold">${title} (${arr.length})</h5>${arr.map(x => { const lv = x.level ?? x.power ?? 0, mx = x.maxLevel || (x.power != null ? 11 : 0); return bar(esc(x.name) + (x.village === 'builderBase' ? ' 🔨' : ''), lv + (mx ? '/' + mx : ''), mx ? Math.min(100, lv / mx * 100) : 100); }).join('')}</div>` : '';
+    const ring = (pct, label) => { const len = 2 * Math.PI * 60; return `<div class="relative mx-auto" style="width:140px;height:140px"><svg class="sv-ring" viewBox="0 0 140 140"><circle cx="70" cy="70" r="60" stroke="rgba(244,63,94,.45)"/><circle class="fg" cx="70" cy="70" r="60" stroke-dasharray="${len}" stroke-dashoffset="${len}" data-o="${len * (1 - pct / 100)}"/></svg><div class="absolute inset-0 flex flex-col items-center justify-center"><span class="font-black text-2xl text-white">${pct.toFixed(1)}%</span><span class="text-[11px] text-gray-300">${label}</span></div></div>`; };
+
+    const TL = {
+        cr: [['🏆 أعلى كؤوس', 'bestTrophies'], ['⚔️ المعارك', 'battleCount'], ['✅ الانتصارات', 'wins'], ['❌ الهزائم', 'losses'], ['👑 التاج الثلاثي', 'threeCrownWins'], ['🎖️ أقصى فوز تحدي', 'challengeMaxWins'], ['🃏 بطاقات التحديات', 'challengeCardsWon'], ['🏟️ معارك البطولات', 'tournamentBattleCount'], ['🃏 بطاقات البطولات', 'tournamentCardsWon'], ['🛡️ انتصارات الحرب', 'warDayWins'], ['📦 بطاقات القبيلة', 'clanCardsCollected'], ['🎁 تبرعات أسبوعية', 'donations'], ['📥 تبرعات مستلمة', 'donationsReceived'], ['💝 إجمالي التبرعات', 'totalDonations'], ['⭐ نقاط النجوم', 'starPoints'], ['XP', 'expPoints'], ['XP الكلي', 'totalExpPoints'], ['🥇 كؤوس مسار الأبطال', 'currentPathOfLegendSeasonResult.trophies'], ['ترتيب المسار', 'currentPathOfLegendSeasonResult.rank'], ['أفضل مسار', 'bestPathOfLegendSeasonResult.trophies'], ['ليغ المسار', 'currentPathOfLegendSeasonResult.leagueNumber'], ['الساحة', 'arena.name'], ['الدور بالقبيلة', 'role']],
+        coc: [['🏆 الكؤوس', 'trophies'], ['أعلى كؤوس', 'bestTrophies'], ['🏰 قاعة المدينة', 'townHallLevel'], ['⭐ نجوم الحرب', 'warStars'], ['⚔️ هجمات فوز', 'attackWins'], ['🛡️ دفاعات فوز', 'defenseWins'], ['قاعة العمال', 'builderHallLevel'], ['كؤوس قاعدة البناء', 'builderBaseTrophies'], ['أعلى كؤوس البناء', 'bestBuilderBaseTrophies'], ['🎁 تبرعات', 'donations'], ['📥 مستلمة', 'donationsReceived'], ['🏛️ عاصمة القبيلة', 'clanCapitalContributions'], ['الدور', 'role'], ['الليغ', 'league.name'], ['المستوى', 'expLevel'], ['تفضيل الحرب', 'warPreference']],
+        bs: [['🏆 الكؤوس', 'trophies'], ['أعلى كؤوس', 'highestTrophies'], ['المستوى', 'expLevel'], ['XP', 'expPoints'], ['3 ضد 3', '3vs3Victories'], ['فردي', 'soloVictories'], ['زوجي', 'duoVictories'], ['عدد الأبطال', 'brawlers.length'], ['Robo Rumble', 'bestRoboRumbleTime'], ['Big Brawler', 'bestTimeAsBigBrawler']]
+    };
+
+    /* ===== البطاقات ===== */
+    const RAR = { 16: ['common', 'شائعة', '#40c4ff'], 14: ['rare', 'نادرة', '#ff9100'], 11: ['epic', 'ملحمية', '#d500f9'], 8: ['legendary', 'أسطورية', '#00E5FF'], 6: ['champion', 'بطل', '#FFD700'] };
+    const rar = (c) => RAR[c.maxLevel] || ['common', 'شائعة', '#40c4ff'];
+    const disp = (c) => Number(c.level || 1) + 16 - Number(c.maxLevel || 16);
+    const isMax = (c) => Number(c.level) >= Number(c.maxLevel);
+    const cardTile = (c) => `<div class="svc" title="${esc(c.name)}"><img src="${esc(c.iconUrls && (c.iconUrls.medium || c.iconUrls.evolutionMedium) || '')}" alt="" loading="lazy"><span class="lv ${isMax(c) ? 'mx' : ''}">${disp(c)}</span></div>`;
+    function cardsTab(d) {
+        let all = [...(d.cards || []), ...(d.supportCards || [])];
+        const total = all.length, mx = all.filter(isMax).length, left = all.reduce((s, c) => s + Math.max(0, c.maxLevel - c.level), 0);
+        if (fs.left) all = all.filter(c => !isMax(c));
+        const so = fs.sort;
+        const cmp = so === 'level' ? (a, b) => disp(b) - disp(a) : so === 'elixir' ? (a, b) => (a.elixirCost || 0) - (b.elixirCost || 0) : so === 'name' ? (a, b) => String(a.name).localeCompare(b.name) : null;
+        const btn = (id, l) => `<button class="sv-b ${so === id ? 'on' : ''}" onclick="svSort('${id}')">${l}</button>`;
+        let grid;
+        if (cmp) grid = `<div class="grid grid-cols-5 gap-2">${all.slice().sort(cmp).map(cardTile).join('')}</div>`;
+        else grid = [16, 14, 11, 8, 6].map(m => { const l = all.filter(c => c.maxLevel === m).sort((a, b) => disp(b) - disp(a)); return l.length ? `<h5 class="font-black text-sm mt-2" style="color:${RAR[m][2]}">${RAR[m][1]}</h5><div class="grid grid-cols-5 gap-2">${l.map(cardTile).join('')}</div>` : ''; }).join('');
+        return `<div class="sv-c text-center"><div class="font-black text-3xl text-white" data-n="${total ? mx / total * 100 : 0}" data-d="2">0</div><div class="text-xs text-gray-300">% مكتملة</div>
+            ${tiles({ a: mx + ' من ' + total, b: left, c: d.cards ? d.cards.reduce((s, c) => s + (c.count || 0), 0) : 0 }, [['بطاقات ماكس', 'a'], ['ترقيات باقية', 'b'], ['مجموع البطاقات بالمخزون', 'c']])}</div>
+            ${[16, 14, 11, 8, 6].map(m => { const l = [...(d.cards || []), ...(d.supportCards || [])].filter(c => c.maxLevel === m); return l.length ? bar(RAR[m][1], l.filter(isMax).length + ' من ' + l.length, l.filter(isMax).length / l.length * 100, RAR[m][2]) : ''; }).join('')}
+            <div class="flex gap-2 overflow-x-auto">${btn('rarity', 'الندرة')}${btn('level', 'المستوى')}${btn('elixir', 'الإكسير')}${btn('name', 'الاسم')}<button class="sv-b ${fs.left ? 'on' : ''}" onclick="svLeft()">أظهر الناقص فقط</button></div>
+            ${all.length ? grid : '<div class="text-center text-xs text-gray-300 py-4">كل بطاقاتك ماكس 👑</div>'}`;
+    }
+
+    /* ===== المعارك ===== */
+    const res = (g, m) => {
+        if (g === 'cr') { const a = (m.team && m.team[0] && m.team[0].crowns) || 0, b = (m.opponent && m.opponent[0] && m.opponent[0].crowns) || 0; return a > b ? 'w' : a < b ? 'l' : 'd'; }
+        const b = m.battle || {}; if (b.result) return b.result === 'victory' ? 'w' : b.result === 'defeat' ? 'l' : 'd';
+        if (Number(b.trophyChange) > 0) return 'w'; if (typeof b.rank === 'number') return b.rank <= 2 ? 'w' : 'l'; return 'l';
+    };
+    const strip = (g, log) => {
+        const l = (log || []).slice(0, 30).reverse().map(m => res(g, m)), w = l.filter(x => x === 'w').length;
+        return `<div class="sv-c"><div class="flex justify-between text-xs font-bold"><span class="text-emerald-300">${w} فوز</span><span class="text-white">آخر ${l.length} معركة${l.length ? ' • ' + Math.round(w / l.length * 100) + '%' : ''}</span><span class="text-rose-300">${l.length - w} خسارة</span></div>
+        <div class="flex items-end gap-0.5" dir="ltr" style="height:34px">${l.length ? l.map(x => `<span class="flex-1 rounded-sm" data-h="${x === 'w' ? 30 : 16}" style="height:4px;background:${x === 'w' ? '#34d399' : x === 'l' ? '#fb7185' : '#9ca3af'}"></span>`).join('') : '<span class="text-xs text-gray-300">لا توجد معارك حديثة</span>'}</div></div>`;
+    };
+    const deck = (cs) => `<div class="flex gap-0.5 overflow-x-auto" dir="ltr">${(cs || []).map(x => `<img src="${esc(x.iconUrls && x.iconUrls.medium || '')}" class="w-9 h-11 object-contain" loading="lazy">`).join('')}</div>`;
+    const avg = (cs) => cs && cs.length ? (cs.reduce((s, c) => s + (c.elixirCost || 0), 0) / cs.length).toFixed(1) : '-';
+    function battles(g, log) {
+        if (!log || !log.length) return '<div class="sv-c text-center text-xs text-gray-300">لا توجد معارك حديثة.</div>';
+        return log.slice(0, 30).map(m => {
+            const r = res(g, m), col = r === 'w' ? '#34d399' : r === 'l' ? '#fb7185' : '#9ca3af';
+            if (g === 'cr') {
+                const a = m.team[0] || {}, b = (m.opponent && m.opponent[0]) || {};
+                return `<div class="sv-c" style="border-color:${col}99"><div class="flex justify-between text-xs"><b class="text-white">${esc(m.gameMode && m.gameMode.name || m.type)}</b><span class="font-black" style="color:${col}">${a.crowns || 0} : ${b.crowns || 0}${a.trophyChange != null ? ' (' + (a.trophyChange > 0 ? '+' : '') + a.trophyChange + ')' : ''}</span></div>
+                <div class="flex justify-between text-xs text-gray-300"><span dir="auto">${esc(a.name)}</span><button class="underline" dir="auto" onclick="svGo('${esc(b.tag)}')">${esc(b.name)}</button></div>${deck(a.cards)}${deck(b.cards)}
+                <div class="flex justify-between text-[10px] text-gray-400"><span>💧 ${avg(a.cards)}</span><span>منذ ${ago(m.battleTime)}</span><span>💧 ${avg(b.cards)}</span></div></div>`;
+            }
+            const b = m.battle || {};
+            return `<div class="sv-c" style="border-color:${col}99"><div class="flex justify-between text-xs"><b class="text-white">${esc(b.mode || (m.event && m.event.mode) || '')} • ${esc(m.event && m.event.map || '')}</b><span class="font-black" style="color:${col}">${r === 'w' ? 'فوز' : r === 'l' ? 'خسارة' : 'تعادل'}${b.trophyChange != null ? ' (' + (b.trophyChange > 0 ? '+' : '') + b.trophyChange + ')' : ''}</span></div><div class="text-[10px] text-gray-400">منذ ${ago(m.battleTime)}${b.rank ? ' • المركز ' + b.rank : ''}</div></div>`;
+        }).join('');
+    }
+
+    /* ===== النظرة العامة ===== */
+    function overview(g, d, tag, log) {
+        const club = g === 'bs' ? d.club : d.clan;
+        const w = Number(d.wins || 0), l = Number(d.losses || 0), rate = w + l ? w / (w + l) * 100 : 0;
+        let h = `<div class="sv-c"><div class="flex justify-between gap-2"><div class="min-w-0"><div class="font-black text-lg text-white" dir="auto">${esc(d.name)} ⭐</div><div class="text-xs text-supercellBlue" dir="ltr">#${esc(tag)}</div><div class="text-xs text-gray-300 mt-1">${club ? esc(club.name) + ' <span dir="ltr">' + esc(club.tag || '') + '</span>' : 'بدون ' + (g === 'bs' ? 'نادي' : 'قبيلة')}</div></div><div class="text-left"><div class="font-black text-xl text-supercellGold">🏆 ${N(d.trophies)}</div><div class="text-xs text-white">المستوى ${esc(d.expLevel || d.townHallLevel || '-')}</div></div></div></div>`;
+        if (g !== 'coc') h += strip(g, log);
+        if (g === 'cr' && w + l) h += `<div class="sv-c">${ring(rate, 'نسبة الفوز')}<div class="text-center text-xs text-gray-200">${N(w)} فوز • ${N(l)} خسارة • ${N(d.battleCount || w + l)} معركة</div></div>`;
+        h += `<div class="sv-c">${tiles(d, TL[g])}</div>`;
+        if (g === 'cr' && d.currentDeck) h += `<div class="sv-c"><div class="flex justify-between text-sm"><b class="text-supercellGold">تشكيلتك الحالية</b><span class="text-white">💧 ${avg(d.currentDeck)}</span></div><div class="grid grid-cols-4 gap-2">${d.currentDeck.map(c => `<div class="svc"><img src="${esc(c.iconUrls && ((c.evolutionLevel > 0 && c.iconUrls.evolutionMedium) || c.iconUrls.medium) || '')}" alt=""><span class="lv ${isMax(c) ? 'mx' : ''}">${disp(c)}</span></div>`).join('')}</div></div>`;
+        return h;
+    }
+    const flat = (o, p, out) => { for (const k in o) { const v = o[k], key = p ? p + '.' + k : k; if (/iconUrls|badgeUrls/.test(key)) continue; if (v && typeof v === 'object') { if (Array.isArray(v)) out.push([key, v.length && typeof v[0] !== 'object' ? v.join(', ') : v.length + ' عنصر']); else flat(v, key, out); } else out.push([key, v]); } return out; };
+
+    function clanView(g, d, c, ct) {
+        const body = c && c.d ? (() => {
+            const k = c.d, mem = k.memberList || k.members || [];
+            return `<div class="sv-c"><div class="font-black text-lg text-white" dir="auto">${esc(k.name)}</div><div class="text-xs text-supercellBlue" dir="ltr">${esc(k.tag)}</div><p class="text-xs text-gray-200" dir="auto">${esc(k.description || '')}</p>${tiles(k, [['نقاط القبيلة', 'clanScore'], ['كؤوس الحرب', 'clanWarTrophies'], ['الأعضاء', 'members'], ['عدد الأعضاء', 'memberCount'], ['تبرعات أسبوعية', 'donationsPerWeek'], ['كؤوس القبيلة', 'clanPoints'], ['كؤوس المطلوبة', 'requiredTrophies'], ['النوع', 'type'], ['الموقع', 'location.name'], ['نجوم الحرب', 'warWins'], ['ليغ الحرب', 'warLeague.name'], ['مستوى العاصمة', 'clanCapital.capitalHallLevel'], ['كؤوس', 'trophies']])}</div>
+            ${mem.length ? `<div class="sv-c"><h5 class="font-black text-sm text-supercellGold">الأعضاء (${mem.length})</h5>${mem.map((m, i) => `<button onclick="svGo('${esc(m.tag)}')" class="flex justify-between text-xs text-white border-b border-white/10 pb-1.5"><span dir="auto">${i + 1}. ${esc(m.name)} <small class="text-gray-400">${esc(m.role || '')}</small></span><span>🏆 ${N(m.trophies ?? m.clanRank)}${m.donations != null ? ' • 🎁 ' + N(m.donations) : ''}</span></button>`).join('')}</div>` : ''}`;
+        })() : c && c.f ? '<div class="sv-c text-center text-xs text-gray-200">تعذر جلب بيانات القبيلة (ممكن الـ Worker ما بيدعم هالطلب بعد).</div>' : ct ? '<div class="sv-c text-center text-white"><i class="fa-solid fa-spinner fa-spin"></i></div>' : '<div class="sv-c text-center text-xs text-gray-300">هاد الحساب مو بقبيلة. ابحث عن قبيلة بالتاغ.</div>';
+        return `<div class="flex gap-2"><input id="sv-cq" dir="ltr" class="sv-in" placeholder="#تاغ القبيلة"><button class="btn-blue px-4 rounded-xl text-black font-black text-xs" onclick="svClan()">بحث</button></div>${body}`;
+    }
+
+    function draw(force) {
+        const u = state.currentUser, box = el('sv-full'), hd = el('sv-hd');
+        if (!box || !hd) return;
+        if (!u) { box.classList.add('sv-hide'); hd.classList.add('sv-hide'); return; }
+        const g = state.accGame || u.game || 'cr';
+        const full = hasProAccess(u) && g !== 'hd';
+        [el('sv-acc'), el('pro-content')].forEach(x => x && x.classList.toggle('sv-hide', full));
+        box.classList.toggle('sv-hide', !full);
+        hd.classList.toggle('sv-hide', g !== 'hd');
+        if (g === 'hd') drawHd(hd);
+        if (!full) return;
+        if (lastG !== g) { lastG = g; fs.tab = 'ov'; fs.q = ''; fs.cq = ''; }
+        const own = normalizeTag((u.gameTags && u.gameTags[g]) || ((u.game || 'cr') === g ? u.tag : ''));
+        const tag = fs.q || own;
+        const s = tag ? ld(g + tag, () => Promise.all([J(U(g, tag)), g === 'coc' ? [] : J(U(g, tag, 'battlelog')).catch(() => [])]).then(([d, l]) => ({ d, log: Array.isArray(l) ? l : (l && l.items) || [] }))) : null;
+        const d = s && s.d;
+        const ct = fs.cq || (d && (g === 'bs' ? d.club : d.clan) && (g === 'bs' ? d.club : d.clan).tag) || '';
+        const cl = fs.tab === 'clan' && ct ? ld('c' + g + normalizeTag(ct), () => J(U(g, normalizeTag(ct), g === 'bs' ? 'club' : 'clan')).then(x => ({ d: x }))) : null;
+        const sig = [g, tag, fs.tab, fs.sort, fs.left, s && s.t, cl && cl.t, ct].join('|');
+        if (sig === lastSig && !force) return;
+        lastSig = sig;
+        const tabs = g === 'cr' ? [['ov', 'الإحصائيات'], ['cards', 'البطاقات'], ['bt', 'المعارك'], ['clan', 'القبيلة'], ['raw', 'كل البيانات']] : g === 'bs' ? [['ov', 'الإحصائيات'], ['br', 'الأبطال'], ['bt', 'المعارك'], ['clan', 'النادي'], ['raw', 'كل البيانات']] : [['ov', 'الإحصائيات'], ['tr', 'القوات والأبطال'], ['ach', 'الإنجازات'], ['clan', 'القبيلة'], ['raw', 'كل البيانات']];
+        const chips = GAMES.map(c => `<button onclick="accPick('${c.id}')" class="flex flex-col items-center py-2 rounded-xl border-2 font-black ${c.id === g ? 'bg-supercellGold text-black border-yellow-200' : 'bg-black/40 text-gray-200 border-supercellCardBorder'}"><span class="h-7 flex items-center text-xl">${gameIconHtml(c, 'w-7 h-7')}</span><span class="text-[10px]">${c.short}</span></button>`).join('');
+        let body;
+        if (!tag) body = `<div class="sv-c text-center text-xs text-white">سجّل حسابك بهاي اللعبة لتشوف تفاصيله.<button onclick="gcAsk('${g}')" class="btn-gold py-2.5 rounded-xl text-black font-black">سجّل حسابي</button></div>`;
+        else if (!d) body = s && s.f ? '<div class="sv-c text-center text-xs text-red-300">ما لقينا لاعب بهالتاغ أو تعذر الاتصال.</div>' : '<div class="sv-c text-center text-white py-6"><i class="fa-solid fa-spinner fa-spin"></i></div>';
+        else if (fs.tab === 'cards') body = cardsTab(d);
+        else if (fs.tab === 'bt') body = battles(g, s.log);
+        else if (fs.tab === 'br') body = items('الأبطال', (d.brawlers || []).slice().sort((a, b) => b.power - a.power)) + (d.brawlers || []).map(b => `<div class="sv-c text-xs text-white"><b>${esc(b.name)}</b> ⚡${b.power} • 🏆 ${b.trophies}/${b.highestTrophies} • رتبة ${b.rank} • أدوات ${(b.gadgets || []).length} • قوى ${(b.starPowers || []).length} • عتاد ${(b.gears || []).length}</div>`).join('');
+        else if (fs.tab === 'tr') body = items('الأبطال', d.heroes) + items('معدات الأبطال', d.heroEquipment) + items('القوات', d.troops) + items('التعاويذ', d.spells);
+        else if (fs.tab === 'ach') body = `<div class="sv-c">${(d.achievements || []).map(a => bar(esc(a.name) + ' ' + '⭐'.repeat(a.stars || 0), N(a.value) + '/' + N(a.target), a.target ? Math.min(100, a.value / a.target * 100) : 0)).join('') || '<div class="text-xs text-gray-300 text-center">لا توجد إنجازات.</div>'}</div>`;
+        else if (fs.tab === 'clan') body = clanView(g, d, cl && cl.d ? cl : cl, ct);
+        else if (fs.tab === 'raw') body = `<div class="sv-c">${flat(d, '', []).map(([k, v]) => `<div class="flex justify-between gap-2 text-xs border-b border-white/10 pb-1"><span class="text-gray-400" dir="ltr">${esc(k)}</span><b class="text-white text-left" dir="auto">${esc(v)}</b></div>`).join('')}</div>`;
+        else body = overview(g, d, tag, s.log);
+        box.innerHTML = `<div class="grid grid-cols-4 gap-2">${chips}</div>
+        <div id="sv-search" class="flex gap-2"><input id="sv-q" dir="ltr" class="sv-in" placeholder="ابحث عن لاعب بالتاغ  #ABC123"><button class="btn-blue px-4 rounded-xl text-black font-black text-xs" onclick="svSearch()">بحث</button></div>
+        ${fs.q ? `<button class="text-xs text-supercellBlue underline" onclick="svHome()">↩ رجوع لحسابي</button>` : ''}
+        <div class="flex gap-2 overflow-x-auto pb-1">${tabs.map(([id, l]) => `<button class="sv-b ${fs.tab === id ? 'on' : ''}" onclick="svTab('${id}')">${l}</button>`).join('')}</div>${body}`;
+        animate(box);
+        if (force) pop(box);
+    }
+
+    function animate(r) {
+        r.querySelectorAll('[data-w]').forEach(b => { b.style.transition = 'none'; b.style.width = '0%'; b.offsetWidth; b.style.transition = 'width 5s cubic-bezier(.22,1,.36,1)'; b.style.width = b.dataset.w + '%'; });
+        r.querySelectorAll('[data-h]').forEach(b => { b.offsetWidth; b.style.transition = 'height 3s ease'; b.style.height = b.dataset.h + 'px'; });
+        r.querySelectorAll('.sv-ring .fg').forEach(c => { c.getBoundingClientRect(); c.style.transition = 'stroke-dashoffset 5s cubic-bezier(.22,1,.36,1)'; c.style.strokeDashoffset = c.dataset.o; });
+        r.querySelectorAll('[data-n]').forEach(n => { const t = +n.dataset.n, dec = +n.dataset.d || 0, t0 = performance.now(); (function s(now) { const k = Math.min(1, (now - t0) / 3000), e = 1 - Math.pow(1 - k, 3); n.textContent = (t * e).toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec }); if (k < 1) requestAnimationFrame(s); })(t0); });
+    }
+
+    window.svTab = (t) => { fs.tab = t; draw(1); };
+    window.svSort = (s) => { fs.sort = s; draw(1); };
+    window.svLeft = () => { fs.left = !fs.left; draw(1); };
+    window.svGo = (tag) => { const t = normalizeTag(tag); if (!t) return; fs.q = t; fs.tab = 'ov'; fs.cq = ''; window.scrollTo({ top: 0, behavior: 'smooth' }); draw(1); };
+    window.svSearch = () => { const i = el('sv-q'); if (i && i.value.trim()) svGo(i.value); else showToast('اكتب التاغ أولاً.', 'error'); };
+    window.svHome = () => { fs.q = ''; fs.cq = ''; fs.tab = 'ov'; draw(1); };
+    window.svClan = () => { const i = el('sv-cq'); if (i && i.value.trim()) { fs.cq = normalizeTag(i.value); draw(1); } else showToast('اكتب تاغ القبيلة.', 'error'); };
+
+    /* ===== معرض مزارع هاي داي ===== */
+    function drawHd(b) {
+        const l = Object.entries(state.settings.hdGallery || {}).filter(([k, v]) => v && v.url).sort((a, c) => a[0] < c[0] ? -1 : 1);
+        const h = '<h4 class="font-black text-base text-supercellGold">🌾 أفكار تزيين المزارع</h4>' + (l.length
+            ? l.map(([k, v]) => `<div class="sv-c"><img src="${esc(raw(v.url))}" alt="" class="w-full rounded-xl" loading="lazy" onerror="this.style.display='none'"><p class="text-sm text-white leading-relaxed whitespace-pre-line">${esc(v.text || '')}</p></div>`).join('')
+            : '<div class="sv-c text-center text-xs text-gray-300">لا توجد صور بعد، ترقبوا أفكاراً جديدة قريباً!</div>');
+        if (b.dataset.h !== h) { b.dataset.h = h; b.innerHTML = h; pop(b); }
+    }
+
+    const sb = document.querySelector('#atab-settings button[onclick="saveAdminSettings()"]');
+    if (sb) sb.insertAdjacentHTML('beforebegin', '<div id="admin-hd-box" class="flex flex-col gap-2 pt-2 border-t border-supercellCardBorder"></div>');
+    let hdD = null;
+    const hdSync = () => { if (hdD) hdD.forEach(r => { const u = el('hdg-u-' + r.id); if (u) { r.url = u.value.trim(); r.text = el('hdg-t-' + r.id).value.trim(); } }); };
+    window.renderHdAdmin = function () {
+        const b = el('admin-hd-box'); if (!b) return;
+        if (!hdD) hdD = Object.entries(state.settings.hdGallery || {}).sort((a, c) => a[0] < c[0] ? -1 : 1).map(([id, v]) => ({ id, url: v.url || '', text: v.text || '' }));
+        b.innerHTML = `<h5 class="font-black text-[11px] text-supercellGold">🌾 معرض مزارع هاي داي (صورة + وصف)</h5>` + (hdD.map(r => `<div class="flex flex-col gap-1 bg-black/40 border border-supercellCardBorder p-2 rounded">
+            <div class="flex gap-1.5"><input id="hdg-u-${esc(r.id)}" dir="ltr" value="${esc(r.url)}" placeholder="رابط الصورة" class="flex-1 min-w-0 bg-black/60 border border-supercellCardBorder rounded px-2 py-1 text-[11px] text-white"><button onclick="hdDel('${esc(r.id)}')" class="text-red-400"><i class="fa-solid fa-trash"></i></button></div>
+            <textarea id="hdg-t-${esc(r.id)}" rows="2" placeholder="الوصف تحت الصورة" class="bg-black/60 border border-supercellCardBorder rounded px-2 py-1 text-[11px] text-white resize-none">${esc(r.text)}</textarea></div>`).join('') || '<div class="text-[11px] text-gray-400">لا توجد صور مضافة.</div>') +
+            `<div class="flex gap-2"><button onclick="hdAdd()" class="flex-1 btn-blue py-2 rounded text-black font-black text-xs">+ إضافة صورة</button><button onclick="hdSave()" class="flex-1 btn-gold py-2 rounded text-black font-black text-xs">حفظ المعرض</button></div>`;
+    };
+    window.hdAdd = () => { hdSync(); hdD.push({ id: 'h' + Date.now(), url: '', text: '' }); renderHdAdmin(); };
+    window.hdDel = (id) => { hdSync(); hdD = hdD.filter(r => r.id !== id); renderHdAdmin(); };
+    window.hdSave = () => {
+        hdSync(); const o = {}; hdD.filter(r => r.url).forEach(r => o[r.id] = { url: r.url, text: r.text });
+        set(ref(db, 'settings/hdGallery'), Object.keys(o).length ? o : null).then(() => showToast('تم حفظ المعرض!')).catch(() => showToast('حدث خطأ أثناء الحفظ.', 'error'));
+    };
+    const ps2 = window.switchTab;
+    window.switchTab = function (t) { ps2(t); if (t === 'admin' && isAdminUser()) { hdD = null; renderHdAdmin(); } };
+
+    /* البطاقات بدون إطار (CSS للصفحة القديمة) */
+    const c2 = document.createElement('style');
+    c2.textContent = '.cr-card-slot{background:none!important;border:0!important;box-shadow:none!important;padding:0!important}.cr-card-slot:hover{transform:none!important}';
+    document.head.appendChild(c2);
+
+    const pr = window.renderProSection;
+    window.renderProSection = function () { pr(); draw(); };
+    setInterval(() => draw(), 1200);
+    draw(1);
+})();
+/* ===== END FULL DATA VIEW ===== */
+   
 
 renderAnnouncement();
 renderWeeklyEvent();
