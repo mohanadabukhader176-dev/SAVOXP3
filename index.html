@@ -1219,7 +1219,8 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
-
+const _si = window.setInterval.bind(window);
+window.setInterval = (f, t, ...a) => _si(() => { if (!document.hidden) f(...a); }, t >= 1200 && t <= 2500 ? 3000 : t);
 // Strictly restricted to Mohanad's Admin accounts
 const ADMIN_EMAILS = [
     "mohanadabukhader17076@gmail.com",
