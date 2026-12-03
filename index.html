@@ -7214,7 +7214,54 @@ window.renderHeaderLogo = function () {
     }, 2500);
 })();
 /* ===== END PRO FOR ALL + POPUPS + BAN + TOUR v2 ===== */
+/* ===== VIEWS COUNT + 6H WARNING ===== */
+(function () {
+    const WARN = '⚠️ تنبيه: رابط الجائزة يعمل لمدة 6 ساعات فقط من وقت الشراء. إذا لم تستلمها خلال هذه المدة فلا نضمن بقاءه شغالاً وقد يتوقف، ولسنا مسؤولين عن ذلك.';
+    const box = (t) => `<div class="bg-amber-950/60 border border-amber-400/60 rounded-xl p-2.5 text-[11px] text-amber-200 leading-relaxed text-center font-bold">${t}</div>`;
 
+    /* إزالة الفيديو من تفاصيل المنتج + التحذير مكانه */
+    const prev = window.openProductDetails;
+    window.openProductDetails = function (id) {
+        const p = state.products.find(x => x.id === id);
+        const bak = p && p.videoUrl;
+        if (p) p.videoUrl = '';
+        try { prev(id); } finally { if (p) p.videoUrl = bak; }
+        const m = el('pd-media');
+        if (m && m.lastElementChild) m.lastElementChild.outerHTML = box(WARN);
+    };
+
+    /* تحذير بعد الشراء */
+    const out = el('redeem-link-output');
+    if (out) out.parentElement.insertAdjacentHTML('afterend', box(WARN));
+
+    /* عدد المشاهدات بلوحة الأدمن */
+    let popups = {};
+    onValue(ref(db, 'popups'), (s) => { popups = s.exists() ? s.val() : {}; paint(); });
+    const anchor = el('pop-list') && el('pop-list').closest('.panel-card');
+    if (anchor) anchor.insertAdjacentHTML('afterend', `
+        <div class="panel-card p-3.5 flex flex-col gap-2 border-2 border-supercellBlue/60">
+            <h4 class="font-black text-xs md:text-sm text-supercellBlue"><i class="fa-solid fa-eye ml-1"></i> عدد من شاهد الرسائل</h4>
+            <div id="views-box" class="flex flex-col gap-1.5 max-h-64 overflow-y-auto"></div>
+        </div>`);
+
+    function paint() {
+        const b = el('views-box');
+        if (!b || !isAdminUser()) return;
+        const users = Object.values(state.usersMap || {}).filter(u => u && u.email && !isAdminUser(u));
+        const total = users.length;
+        const row = (icon, title, n) => `<div class="flex items-center justify-between gap-2 bg-black/40 border border-supercellCardBorder rounded p-2 text-[11px]"><span class="truncate text-white">${icon} ${esc(title)}</span><span class="font-black text-supercellGold shrink-0">${n} / ${total}</span></div>`;
+        const pops = Object.values(popups).filter(Boolean).sort((a, c) => c.timestamp - a.timestamp)
+            .map(p => row('📢 مباشرة:', p.title, users.filter(u => u.seenPopups && u.seenPopups[p.id]).length));
+        const nots = (state.notifications || []).slice(0, 15)
+            .map(n => row('🔔 بريد:', n.title, users.filter(u => (u.lastReadNotification || 0) >= n.timestamp).length));
+        b.innerHTML = (pops.concat(nots).join('')) || '<div class="text-[11px] text-gray-400 text-center">لا توجد رسائل.</div>';
+    }
+    setInterval(() => {
+        const t = el('tab-admin');
+        if (t && !t.classList.contains('hidden')) paint();
+    }, 4000);
+})();
+/* ===== END ===== */
 
 renderAnnouncement();
 renderWeeklyEvent();
