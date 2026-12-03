@@ -6544,6 +6544,191 @@ window.renderHeaderLogo = function () {
     draw();
 })();
 /* ===== END GAME CARDS v2 ===== */
+    /* ===== ACCOUNT TAB v3: 4 games + unified cards (added block) ===== */
+(function () {
+    const G = {
+        cr:  { name: 'كلاش رويال',      icon: '👑', bg: 'linear-gradient(160deg,#2f7de1,#0b2559)', line: '#ffd54a' },
+        coc: { name: 'كلاش أوف كلانس', icon: '⚔️', bg: 'linear-gradient(160deg,#d32f2f,#4a0b0b)', line: '#ffb300' },
+        bs:  { name: 'براول ستارز',     icon: '⭐', bg: 'linear-gradient(160deg,#ffb300,#5b1a8e)', line: '#ffee58' },
+        hd:  { name: 'هاي داي',         icon: '🌾', bg: 'linear-gradient(160deg,#6fbf3a,#1f4d14)', line: '#ffe082' }
+    };
+    const css = document.createElement('style');
+    css.textContent = '#sv-games2{display:none!important}';
+    document.head.appendChild(css);
+    el('pro-content').insertAdjacentHTML('beforebegin', '<div id="sv-acc" class="flex flex-col gap-3"></div>');
+
+    const store = {};
+    const tagOf = (u, g) => normalizeTag((u.gameTags && u.gameTags[g]) || ((u.game || 'cr') === g ? u.tag : ''));
+    const getJson = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error('x'); return r.json(); };
+    const num = (v) => Number(v || 0).toLocaleString();
+
+    function load(g, tag) {
+        const k = g + tag, old = store[k];
+        if (old && (old.wait || Date.now() - old.t < 120000)) return old;
+        store[k] = { wait: true, t: Date.now(), d: old && old.d, log: old && old.log };
+        const base = `${CR_WORKER_URL}?game=${g}&tag=${encodeURIComponent(tag)}`;
+        const hasLog = g === 'cr' || g === 'bs';
+        Promise.all([getJson(base), hasLog ? getJson(base + '&endpoint=battlelog').catch(() => []) : Promise.resolve([])])
+            .then(([d, log]) => { store[k] = { d, log: Array.isArray(log) ? log : [], t: Date.now() }; })
+            .catch(() => { store[k] = { fail: true, t: Date.now() }; })
+            .then(draw);
+        return store[k];
+    }
+
+    /* نتائج آخر 15 معركة: w فوز، l خسارة، d تعادل */
+    function results(g, log) {
+        return (log || []).slice(0, 15).map(m => {
+            if (g === 'cr') {
+                const a = Number(m.team && m.team[0] && m.team[0].crowns || 0);
+                const b = Number(m.opponent && m.opponent[0] && m.opponent[0].crowns || 0);
+                return a > b ? 'w' : a < b ? 'l' : 'd';
+            }
+            const b = m.battle || {};
+            if (b.result) return b.result === 'victory' ? 'w' : b.result === 'defeat' ? 'l' : 'd';
+            if (Number(b.trophyChange) > 0) return 'w';
+            if (typeof b.rank === 'number') return b.rank <= 2 ? 'w' : 'l';
+            return 'l';
+        });
+    }
+
+    const tile = (label, value) => `<div class="bg-black/35 rounded-xl p-2 text-center min-w-0">
+        <div class="text-[10px] text-gray-200">${label}</div>
+        <div class="font-black text-sm text-white truncate" dir="auto">${esc(value)}</div></div>`;
+    const row = (a, b) => `<div class="py-2 flex items-center justify-between text-xs"><span class="text-gray-300">${a}</span><strong class="text-white" dir="auto">${esc(b)}</strong></div>`;
+
+    function strip(list) {
+        const w = list.filter(x => x === 'w').length, l = list.filter(x => x === 'l').length;
+        const bars = list.length
+            ? list.map(x => `<span class="flex-1 h-6 rounded-sm ${x === 'w' ? 'bg-emerald-400' : x === 'l' ? 'bg-rose-500' : 'bg-gray-400'}"></span>`).join('')
+            : '<span class="text-[11px] text-gray-200">لا توجد معارك حديثة</span>';
+        return `<div class="bg-black/35 rounded-xl p-2.5 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between text-[10px] font-bold"><span class="text-emerald-300">${w} فوز</span><span class="text-white">آخر ${list.length} معركة</span><span class="text-rose-300">${l} خسارة</span></div>
+            <div class="flex items-end gap-0.5 h-6" dir="ltr">${bars}</div></div>`;
+    }
+
+    function shell(g, inner) {
+        const c = G[g];
+        const url = (state.settings.gameIcons || {})[g];
+        const logo = `<div class="gc-logo">${url ? `<img src="${esc(url)}" alt="" class="w-full h-full object-contain">` : c.icon}</div>`;
+        return `<div class="gc" style="background:${c.bg};border-color:${c.line}">
+            <span class="gc-mark">${c.icon}</span>
+            <div class="relative flex items-center gap-2">${logo}<h4 class="font-black text-base text-white game-badge">${c.name}</h4></div>
+            <div class="relative flex flex-col gap-2">${inner}</div></div>`;
+    }
+
+    function locked(g) {
+        return shell(g, `<div class="text-center text-xs text-white py-2">سجّل حسابك بهاي اللعبة لتفتح البطاقة</div>
+            <button onclick="gcAsk('${g}')" class="btn-gold py-2.5 rounded-xl text-black font-black text-xs">سجّل حسابي</button>`);
+    }
+
+    function cardFor(g, u) {
+        if (u.playsGames && u.playsGames[g] === false) return locked(g);
+        if (g === 'hd') {
+            const h = u.hayday;
+            if (!h) return locked(g);
+            return shell(g, `<div class="text-center"><div class="font-black text-lg text-white" dir="auto">${esc(h.name)}</div></div>
+                <div class="grid grid-cols-3 gap-2">${tile('🏆 الكؤوس', '-')}${tile('المستوى', h.level)}${tile('🛡️ القبيلة', '-')}</div>
+                <button onclick="gcAsk('hd')" class="relative text-[11px] text-white underline">تعديل</button>`);
+        }
+        const tag = tagOf(u, g);
+        if (!tag) return locked(g);
+        const s = load(g, tag);
+        const d = s.d;
+        if (!d) {
+            if (s.fail) return shell(g, `<div class="text-center text-xs text-white">تعذر جلب البيانات</div><button onclick="accRetry('${g}')" class="text-[11px] text-white underline">إعادة المحاولة</button>`);
+            return shell(g, '<div class="text-center py-6 text-white"><i class="fa-solid fa-spinner fa-spin"></i></div>');
+        }
+        const club = g === 'bs' ? d.club : d.clan;
+        let bottom;
+        if (g === 'coc') {
+            bottom = `<div class="grid grid-cols-3 gap-2">${tile('⚔️ هجمات فوز', num(d.attackWins))}${tile('🛡️ دفاعات', num(d.defenseWins))}${tile('⭐ نجوم الحرب', num(d.warStars))}</div>`;
+        } else {
+            bottom = strip(results(g, s.log));
+        }
+        return shell(g, `<div class="text-center">
+                <div class="font-black text-lg text-white" dir="auto">${esc(d.name)}</div>
+                <div class="text-[11px] text-gray-100" dir="ltr">${esc('#' + tag)}</div></div>
+            <div class="grid grid-cols-3 gap-2">${tile('🏆 الكؤوس', num(d.trophies))}${tile('المستوى', d.expLevel || '-')}${tile('🛡️ ' + (g === 'bs' ? 'النادي' : 'القبيلة'), (club && club.name) || 'لا يوجد')}</div>
+            ${bottom}`);
+    }
+
+    function details(g, u) {
+        const tag = tagOf(u, g);
+        const s = tag ? store[g + tag] : null;
+        const d = s && s.d;
+        if (!d) return '';
+        let rows = '';
+        if (g === 'coc') {
+            rows = row('قاعة المدينة', d.townHallLevel) + row('أعلى كؤوس', num(d.bestTrophies)) + row('كؤوس قاعدة البناء', num(d.builderBaseTrophies))
+                + row('التبرعات / المستلمة', num(d.donations) + ' / ' + num(d.donationsReceived)) + row('الدور بالقبيلة', d.role || '-');
+        } else if (g === 'bs') {
+            rows = row('أعلى كؤوس', num(d.highestTrophies)) + row('انتصارات 3 ضد 3', num(d['3vs3Victories'])) + row('انتصارات فردي', num(d.soloVictories))
+                + row('انتصارات زوجي', num(d.duoVictories)) + row('عدد الأبطال', (d.brawlers || []).length);
+        }
+        return `<div class="pro-card p-3.5 flex flex-col gap-1">
+            <h5 class="font-black text-xs text-supercellGold border-b border-supercellGold/30 pb-1.5"><i class="fa-solid fa-crown ml-1"></i> تفاصيل الحساب (PRO)</h5>
+            <div class="divide-y divide-white/10">${rows}</div></div>`;
+    }
+
+    function teaser(g) {
+        const lines = g === 'cr'
+            ? ['🔒 سجل المعارك وأفضل التشكيلات', '🔒 كل البطاقات ونسب الاكتمال', '🔒 إحصائيات الفوز والتيجان الثلاثة']
+            : g === 'coc'
+                ? ['🔒 إحصائيات الحرب والتبرعات', '🔒 كؤوس قاعدة البناء']
+                : ['🔒 انتصارات 3 ضد 3 والفردي والزوجي', '🔒 تفاصيل الأبطال'];
+        return `<div class="pro-card p-4 flex flex-col gap-2 text-xs">
+            <h5 class="font-black text-sm text-supercellGold text-center">للمزيد من التفاصيل فعّل PRO 👑</h5>
+            ${lines.map(x => `<div>${x}</div>`).join('')}
+            <button onclick="openProBuyModal()" class="btn-gold w-full py-3 rounded-xl text-black font-black text-sm mt-1">تفعيل PRO</button></div>`;
+    }
+
+    let last = '';
+    function draw() {
+        const box = el('sv-acc'), pc = el('pro-content'), u = state.currentUser;
+        if (!box || !pc) return;
+        if (!u) { box.innerHTML = ''; last = ''; pc.style.display = ''; return; }
+        let g = state.accGame || u.game || 'cr';
+        if (!G[g]) g = 'cr';
+        const pro = hasProAccess(u);
+        pc.style.display = (g === 'cr' && pro) ? '' : 'none';
+
+        const chips = GAMES.map(c => {
+            const on = c.id === g;
+            return `<button onclick="accPick('${c.id}')" title="${esc(c.name)}" class="flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-xl border-2 font-black min-w-0 ${on ? 'bg-supercellGold text-black border-yellow-200 shadow-lg' : 'bg-black/40 text-gray-200 border-supercellCardBorder'}">
+                <span class="h-7 flex items-center justify-center text-xl leading-none">${gameIconHtml(c, 'w-7 h-7')}</span>
+                <span class="text-[10px] md:text-xs leading-tight whitespace-nowrap">${c.short}</span></button>`;
+        }).join('');
+
+        let below = '';
+        if (g !== 'hd') {
+            if (!pro) below = teaser(g);
+            else if (g !== 'cr') below = details(g, u);
+        }
+        const html = `<div class="grid grid-cols-4 gap-2">${chips}</div>${cardFor(g, u)}${below}`;
+        if (html !== last) { box.innerHTML = last = html; }
+    }
+
+    window.accPick = (g) => { state.accGame = g; last = ''; draw(); };
+    window.accRetry = (g) => { const u = state.currentUser; if (u) delete store[g + tagOf(u, g)]; last = ''; draw(); };
+
+    const prev = window.renderProSection;
+    window.renderProSection = function () { prev(); draw(); };
+    setInterval(draw, 1500);
+    draw();
+})();
+/* ===== END ACCOUNT TAB v3 ===== */
+
+/* ===== MAINTENANCE LOGIN FIX ===== */
+(function () {
+    const css = document.createElement('style');
+    css.textContent = '#login-modal,#google-profile-modal{z-index:80!important}';
+    document.head.appendChild(css);
+    setInterval(checkMaintenanceStatus, 1000);
+    const btn = el('maintenance-modal').querySelector('button');
+    btn.insertAdjacentHTML('afterend', '<button onclick="logoutUser()" class="w-full py-2 rounded-xl border border-supercellCardBorder text-white font-black text-xs">تسجيل خروج</button>');
+})();
+/* ===== END MAINTENANCE LOGIN FIX ===== */
+
 renderAnnouncement();
 renderWeeklyEvent();
 renderEventBar();
