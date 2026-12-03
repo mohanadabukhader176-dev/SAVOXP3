@@ -6951,7 +6951,269 @@ window.renderHeaderLogo = function () {
     draw(1);
 })();
 /* ===== END FULL DATA VIEW ===== */
-   
+   /* ===== PRO FOR ALL + POPUPS + BAN + TOUR v2 (added block) ===== */
+(function () {
+    const css = document.createElement('style');
+    css.textContent = `
+    #tour2{position:fixed;inset:0;z-index:120;touch-action:none}#tour2.hidden{display:none}
+    #tour2-spot{position:fixed;border:3px solid #FFD700;border-radius:14px;box-shadow:0 0 0 9999px rgba(0,0,0,.72),0 0 18px #FFD700;pointer-events:none}
+    #tour2-hand{position:fixed;font-size:36px;line-height:1;pointer-events:none;animation:tourTap .8s ease-in-out infinite alternate}
+    #tour2-tip{position:fixed;left:12px;right:12px;max-width:360px;margin:0 auto;background:#2b1055;border:2px solid #FFD700;border-radius:16px;padding:12px;box-shadow:0 8px 24px rgba(0,0,0,.6)}
+    #popup-msg-modal,#ban-screen-modal{z-index:150}#ban-screen-modal{z-index:160}`;
+    document.head.appendChild(css);
+    const F = 'bg-black/60 border border-supercellCardBorder rounded px-2.5 py-1.5 text-xs text-white';
+    const keyOf = (u) => dbKeyOf(u.email);
+
+    /* ===== 1) تفعيل / إلغاء PRO للكل ===== */
+    el('atab-pro').insertAdjacentHTML('afterbegin', `
+    <div class="panel-card p-3.5 flex flex-col gap-2 border-2 border-supercellGold/60">
+        <h4 class="font-black text-xs md:text-sm text-supercellGold"><i class="fa-solid fa-crown ml-1"></i> PRO للجميع</h4>
+        <div class="flex gap-2">
+            <button onclick="bulkPro(true)" class="flex-1 btn-gold py-2 rounded text-black font-black text-xs">تفعيل PRO للكل</button>
+            <button onclick="bulkPro(false)" class="flex-1 btn-red py-2 rounded text-white font-black text-xs">إلغاء PRO عن الكل</button>
+        </div>
+    </div>`);
+    window.bulkPro = async function (on) {
+        if (!isAdminUser()) return;
+        const users = Object.entries(state.usersMap || {}).filter(([k, u]) => u && u.email && !isAdminUser(u));
+        if (!users.length) { showToast('لا يوجد متابعون.', 'error'); return; }
+        if (!confirm(on ? `تفعيل PRO لـ ${users.length} متابع؟` : `إلغاء PRO عن ${users.length} متابع؟`)) return;
+        const season = Number(state.settings.seasonNumber || 1), end = getSeasonEndTimestamp(), patch = {};
+        users.forEach(([k]) => {
+            patch[`users/${k}/proSeason`] = on ? season : null;
+            patch[`users/${k}/proExpiresAt`] = on ? end : null;
+            if (!on) patch[`users/${k}/proPermanent`] = null;
+        });
+        try { await update(ref(db), patch); showToast(on ? 'تم تفعيل PRO للجميع 👑' : 'تم إلغاء PRO عن الجميع.'); }
+        catch (e) { showToast('تعذر التنفيذ، تحقق من الاتصال.', 'error'); }
+    };
+
+    /* ===== 2) رسائل مباشرة (نافذة إجبارية) ===== */
+    let popups = {}, showing = false, queue = [], idx = 0, timer = null;
+    const seenLocal = new Set();
+    el('admin-notif-title').closest('.panel-card').insertAdjacentHTML('afterend', `
+    <div class="panel-card p-3.5 flex flex-col gap-2 border-2 border-supercellGold/60">
+        <h4 class="font-black text-xs md:text-sm text-supercellGold"><i class="fa-solid fa-message ml-1"></i> رسالة مباشرة تظهر فوراً للاعبين</h4>
+        <input type="text" id="pop-title" placeholder="العنوان" class="${F}">
+        <textarea id="pop-text" rows="3" placeholder="نص الرسالة..." class="${F} resize-none"></textarea>
+        <button onclick="sendPopup()" class="btn-gold py-2 rounded text-black font-black text-xs">إرسال الرسالة المباشرة</button>
+        <div id="pop-list" class="flex flex-col gap-1.5 max-h-48 overflow-y-auto"></div>
+    </div>`);
+    function renderPopList() {
+        const b = el('pop-list'); if (!b) return;
+        const l = Object.values(popups).filter(Boolean).sort((a, c) => c.timestamp - a.timestamp);
+        b.innerHTML = l.length ? l.map(p => `<div class="flex items-center justify-between gap-2 bg-black/40 border border-supercellCardBorder rounded p-2 text-[11px]"><span class="truncate text-white">${esc(p.title)}</span><button onclick="delPopup('${esc(p.id)}')" class="text-red-400 shrink-0"><i class="fa-solid fa-trash"></i></button></div>`).join('') : '<div class="text-[11px] text-gray-400 text-center">لا توجد رسائل مرسلة.</div>';
+    }
+    onValue(ref(db, 'popups'), (s) => { popups = s.exists() ? s.val() : {}; renderPopList(); });
+    window.sendPopup = function () {
+        const title = el('pop-title').value.trim(), message = el('pop-text').value.trim();
+        if (!title || !message) { showToast('اكتب العنوان والرسالة.', 'error'); return; }
+        const id = 'pop_' + Date.now();
+        set(ref(db, 'popups/' + id), { id, title, message, timestamp: serverNow() }).then(() => {
+            el('pop-title').value = ''; el('pop-text').value = ''; showToast('تم إرسال الرسالة، بتظهر للاعبين فوراً!');
+        }).catch(() => showToast('تعذر الإرسال.', 'error'));
+    };
+    window.delPopup = (id) => { if (confirm('حذف الرسالة؟')) remove(ref(db, 'popups/' + id)); };
+
+    document.body.insertAdjacentHTML('beforeend', `
+    <div id="popup-msg-modal" class="fixed inset-0 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4 hidden">
+        <div class="pro-card w-full max-w-sm p-5 flex flex-col gap-3 text-center">
+            <span id="popup-count" class="text-xs font-black text-supercellBlue"></span>
+            <h3 id="popup-title" class="font-black text-base text-supercellGold"></h3>
+            <p id="popup-body" class="text-sm text-gray-100 leading-relaxed whitespace-pre-line text-right"></p>
+            <button id="popup-ok" class="btn-gold py-3 rounded-xl text-black font-black text-sm"></button>
+        </div>
+    </div>`);
+    const pending = () => {
+        const u = state.currentUser; if (!u) return [];
+        const seen = u.seenPopups || {}, min = Date.now() - 14 * 864e5;
+        return Object.values(popups).filter(p => p && p.id && p.timestamp > min && !seen[p.id] && !seenLocal.has(p.id)).sort((a, b) => a.timestamp - b.timestamp);
+    };
+    function showPopup() {
+        const p = queue[idx], ok = el('popup-ok'); let s = 10;
+        el('popup-count').textContent = `${idx + 1} من ${queue.length}`;
+        el('popup-title').textContent = p.title; el('popup-body').textContent = p.message;
+        ok.disabled = true; ok.style.opacity = .5; ok.textContent = `موافق (${s})`;
+        clearInterval(timer);
+        timer = setInterval(() => {
+            s--; if (s > 0) { ok.textContent = `موافق (${s})`; return; }
+            clearInterval(timer); ok.disabled = false; ok.style.opacity = 1; ok.textContent = 'موافق';
+        }, 1000);
+        ok.onclick = () => {
+            if (ok.disabled) return;
+            seenLocal.add(p.id);
+            update(ref(db, 'users/' + keyOf(state.currentUser)), { ['seenPopups/' + p.id]: true }).catch(() => {});
+            if (++idx < queue.length) showPopup(); else { el('popup-msg-modal').classList.add('hidden'); showing = false; }
+        };
+        el('popup-msg-modal').classList.remove('hidden');
+    }
+    setInterval(() => {
+        const u = state.currentUser;
+        if (showing) { if (!u) { clearInterval(timer); el('popup-msg-modal').classList.add('hidden'); showing = false; } return; }
+        if (!u || !usersLoaded || u.ban || isAdminUser(u)) return;
+        const l = pending(); if (!l.length) return;
+        showing = true; queue = l; idx = 0; showPopup();
+    }, 1500);
+
+    /* ===== 3) الحظر ===== */
+    const sha = async (t) => {
+        try { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('savo:' + t)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
+        catch (e) { return 'p:' + t; }
+    };
+    document.body.insertAdjacentHTML('beforeend', `
+    <div id="ban-screen-modal" class="fixed inset-0 bg-black/95 flex items-center justify-center p-4 hidden">
+        <div class="panel-card w-full max-w-sm p-5 flex flex-col gap-3 text-center border-2 border-red-500">
+            <div class="text-4xl">🚫</div>
+            <h3 class="font-black text-lg text-red-400">تم حظر حسابك</h3>
+            <p id="ban-reason-show" class="text-xs text-gray-200 leading-relaxed"></p>
+            <p class="text-xs text-gray-300">إذا عندك رمز إلغاء الحظر من الإدارة، أدخله هون:</p>
+            <input type="text" id="ban-code-input" dir="ltr" placeholder="رمز إلغاء الحظر" class="bg-black/60 border border-supercellCardBorder rounded-lg px-3 py-2 text-center text-white">
+            <button onclick="submitUnbanCode()" class="btn-gold py-2.5 rounded-xl text-black font-black text-sm">إلغاء الحظر</button>
+            <button onclick="logoutUser()" class="text-xs text-gray-300 underline">تسجيل خروج</button>
+        </div>
+    </div>`);
+    setInterval(() => {
+        const u = state.currentUser, m = el('ban-screen-modal'), on = !!(u && u.ban && !isAdminUser(u));
+        if (on) el('ban-reason-show').textContent = u.ban.reason ? 'السبب: ' + u.ban.reason : '';
+        m.classList.toggle('hidden', !on);
+    }, 700);
+    window.submitUnbanCode = async function () {
+        const u = state.currentUser; if (!u || !u.ban) return;
+        const c = el('ban-code-input').value.trim();
+        if (!c) { showToast('أدخل الرمز.', 'error'); return; }
+        if ((await sha(c)) !== u.ban.hash) { showToast('الرمز غير صحيح.', 'error'); return; }
+        try { await update(ref(db, 'users/' + keyOf(u)), { ban: null }); u.ban = null; el('ban-code-input').value = ''; showToast('تم إلغاء الحظر، أهلاً بعودتك!'); }
+        catch (e) { showToast('تعذر إلغاء الحظر، حاول مرة أخرى.', 'error'); }
+    };
+
+    el('custom-points-val').parentElement.insertAdjacentHTML('beforebegin', `
+    <div class="flex flex-col gap-1.5 pt-2 border-t border-red-500/40">
+        <h5 class="font-black text-xs text-red-400">🚫 حظر المتابع</h5>
+        <div id="ban-status" class="text-[11px] text-gray-300"></div>
+        <input type="text" id="ban-reason" placeholder="سبب الحظر (اختياري)" class="${F}">
+        <input type="text" id="ban-code" dir="ltr" placeholder="رمز إلغاء الحظر (أنت بتحدده)" class="${F}">
+        <div class="grid grid-cols-2 gap-2">
+            <button onclick="banUser()" class="btn-red py-2 rounded text-white font-black text-xs">حظر</button>
+            <button onclick="unbanFromAdmin()" class="btn-blue py-2 rounded text-black font-black text-xs">إلغاء الحظر</button>
+        </div>
+    </div>`);
+    const banStatus = () => {
+        const u = state.usersMap[el('target-user-key').value], b = el('ban-status'); if (!b || !u) return;
+        b.innerHTML = u.ban ? `<span class="text-red-400 font-black">محظور حالياً</span>${u.ban.reason ? ' — ' + esc(u.ban.reason) : ''}` : 'غير محظور';
+    };
+    const oc = window.openCustomPointsModal;
+    window.openCustomPointsModal = function (k) { oc(k); el('ban-reason').value = ''; el('ban-code').value = ''; banStatus(); };
+    window.banUser = async function () {
+        const k = el('target-user-key').value, u = state.usersMap[k], code = el('ban-code').value.trim();
+        if (!isAdminUser() || !u || isAdminUser(u)) return;
+        if (!code) { showToast('حدد رمز إلغاء الحظر أولاً.', 'error'); return; }
+        if (!confirm('حظر ' + (u.name || '') + '؟')) return;
+        try { await update(ref(db, 'users/' + k), { ban: { reason: el('ban-reason').value.trim(), hash: await sha(code), at: serverNow() } }); showToast('تم حظر المتابع.'); setTimeout(banStatus, 500); }
+        catch (e) { showToast('تعذر الحظر.', 'error'); }
+    };
+    window.unbanFromAdmin = async function () {
+        const k = el('target-user-key').value; if (!isAdminUser() || !state.usersMap[k]) return;
+        try { await update(ref(db, 'users/' + k), { ban: null }); showToast('تم إلغاء الحظر.'); setTimeout(banStatus, 500); }
+        catch (e) { showToast('تعذر إلغاء الحظر.', 'error'); }
+    };
+
+    /* ===== 4) الشرح التعليمي v2 (يحل مكان القديم) ===== */
+    document.body.insertAdjacentHTML('beforeend', `
+    <div id="tour2" class="hidden"><div id="tour2-spot"></div><div id="tour2-hand">👆</div>
+        <div id="tour2-tip"><p id="tour2-text" class="text-sm font-bold text-white leading-relaxed"></p>
+            <div class="flex items-center justify-between gap-2 mt-3">
+                <button id="tour2-skip" class="text-xs text-gray-300 underline">تخطي الشرح</button>
+                <span id="tour2-count" class="text-xs text-supercellBlue font-bold" dir="ltr"></span>
+                <button id="tour2-next" class="btn-gold px-5 py-2 rounded-xl text-black font-black text-xs">التالي</button>
+            </div></div></div>`);
+    const mobile = () => window.matchMedia('(max-width: 767px)').matches;
+    const mb = (n) => `#user-menu button[onclick="menuAction('${n}')"]`;
+    const openMenu = () => { if (el('user-menu-overlay').classList.contains('hidden')) toggleUserMenu(); };
+    const go = (t) => () => { closeUserMenu(); switchTab(t); };
+    const inMenu = (n, text) => ({ sel: mb(n), prep: openMenu, text });
+    const steps2 = () => [
+        { sel: '#header-avatar-btn', prep: go('store'), text: '👋 أهلاً فيك! اضغط على صورتك الشخصية لتفتح قائمة حسابك.' },
+        inMenu('edit', 'من «تعديل الحساب» بتغير اسمك وتاغك ولعبتك ودولتك.'),
+        inMenu('avatar', 'من «الصورة الشخصية» بتختار صورة لحسابك.'),
+        inMenu('promo', 'إذا معك كود هدية، اضغط «استرداد كود» لتاخد جواهر.'),
+        inMenu('mission', 'اضغط على «المهام» لتشوف كيف تجمع جواهر.'),
+        { sel: '#missions-list .pro-card', prep: go('missions'), text: 'انسخ رابطك وابعته لرفيقك. إذا سجل لأول مرة من رابطك بتاخد 10 جواهر 💎' },
+        { sel: '#missions-list', prep: go('missions'), text: 'وهون المهام: اضغط «ابدأ»، كمّل المطلوب، وارجع اضغط «استلم».' },
+        { sel: '#header-xp-balance', prep: go('store'), text: 'هاد رصيدك من الجواهر.' },
+        { sel: 'button[onclick="openEarnPointsModal()"]', prep: go('store'), text: 'زر (+) بيشرحلك طرق جمع الجواهر.' },
+        { sel: '#header-daily-btn', prep: go('store'), text: '🎁 من هون بتاخد جوهرة مجانية كل 24 ساعة.' },
+        { sel: 'button[onclick="openNotificationsModal()"]', prep: go('store'), text: '🔔 هون الإشعارات. وإذا بعتتلك الإدارة رسالة مهمة بتطلعلك فوراً، اقرأها واضغط «موافق».' },
+        { sel: '#tab-btn-store', prep: go('store'), text: 'هاد المتجر، فيه الجوائز.' },
+        { sel: '#game-filters', prep: go('store'), text: 'اضغط على لعبتك لتشوف جوائزها بس.' },
+        { sel: '#products-grid > .panel-card', prep: go('store'), text: 'اضغط على أي منتج لتشوف تفاصيله، ومن جوا بتضغط «شراء المنتج».' },
+        { sel: '#tab-btn-pro', prep: go('store'), text: 'من «تفاصيل حسابي» بتشوف إحصائيات حسابك بكل ألعابك.' },
+        { sel: '#sv-full:not(.sv-hide) #sv-search, #sv-acc:not(.sv-hide)', prep: go('pro'), wait: 1200, text: 'هون بتاخد بطاقة لكل لعبة. مشتركو PRO بيبحثوا عن أي لاعب بالتاغ وبيشوفوا كل بياناته.' },
+        { sel: '#sv-full:not(.sv-hide) .sv-b', prep: go('pro'), wait: 1200, text: 'بالتبويبات بتشوف البطاقات والمعارك والقبيلة وكل بيانات حسابك.' },
+        { sel: '#sv-hd:not(.sv-hide)', prep: () => { go('pro')(); accPick('hd'); }, wait: 1800, text: '🌾 وبهاي داي في معرض أفكار لتزيين مزرعتك.' },
+        mobile() ? inMenu('history', 'من «السجل» بتشوف مشترياتك وروابط جوائزك.') : { sel: '#tab-btn-history', prep: go('store'), text: 'من «السجل» بتشوف مشترياتك وروابط جوائزك.' },
+        mobile() ? inMenu('leaderboard', 'ومن «المتصدرين» بتشوف ترتيبك.') : { sel: '#tab-btn-leaderboard', prep: go('store'), text: 'ومن «المتصدرين» بتشوف ترتيبك.' },
+        inMenu('tour', 'خلصنا 🎉 إذا بدك تعيد الشرح، اضغط على صورتك وبعدين «شرح الموقع».')
+    ];
+    let steps = [], si = 0, target = null, tick = null, dly = null;
+    const T = el('tour2'), spot = el('tour2-spot'), hand = el('tour2-hand'), tip = el('tour2-tip');
+    const seenKey = () => 'savo_tour_v2_' + dbKeyOf(state.currentUser && state.currentUser.email);
+    function place() {
+        if (!target || !target.isConnected) { target = steps[si] && document.querySelector(steps[si].sel); if (!target) return; }
+        const r = target.getBoundingClientRect(), vh = window.innerHeight, top = Math.max(r.top - 5, 4), bottom = Math.min(r.bottom + 5, vh - 4);
+        spot.style.cssText = `top:${top}px;left:${r.left - 5}px;width:${r.width + 10}px;height:${bottom - top}px`;
+        const need = tip.offsetHeight + 60, x = Math.min(Math.max(r.left + r.width / 2 - 18, 4), window.innerWidth - 44);
+        let hy, ty, ic = '👆';
+        if (vh - bottom >= need) { hy = bottom + 4; ty = bottom + 52; }
+        else if (top >= need) { hy = top - 46; ty = top - 54 - tip.offsetHeight; ic = '👇'; }
+        else { ty = vh - tip.offsetHeight - 12; hy = Math.max(top + 8, ty - 52); ic = '👇'; }
+        hand.textContent = ic; hand.style.left = x + 'px'; hand.style.top = hy + 'px'; tip.style.top = ty + 'px';
+    }
+    function show(i) {
+        clearTimeout(dly);
+        if (i >= steps.length) return end();
+        si = i; target = null; steps[i].prep(); window.scrollTo(0, 0);
+        spot.style.cssText = 'top:50%;left:50%;width:0;height:0';
+        hand.style.visibility = tip.style.visibility = 'hidden';
+        dly = setTimeout(() => {
+            const t = document.querySelector(steps[i].sel);
+            if (!t || !t.getClientRects().length) return show(i + 1);
+            target = t;
+            const r = t.getBoundingClientRect();
+            if (r.top < 0 || r.bottom > window.innerHeight) t.scrollIntoView({ block: r.height > window.innerHeight * .6 ? 'start' : 'center' });
+            el('tour2-text').textContent = steps[i].text;
+            el('tour2-count').textContent = `${i + 1} / ${steps.length}`;
+            el('tour2-next').textContent = i === steps.length - 1 ? 'تمام' : 'التالي';
+            hand.style.visibility = tip.style.visibility = 'visible'; place();
+        }, steps[i].wait || 450);
+    }
+    function end() {
+        clearTimeout(dly); clearInterval(tick); target = null; T.classList.add('hidden');
+        try { localStorage.setItem(seenKey(), '1'); localStorage.setItem('savo_tour_v1_' + dbKeyOf(state.currentUser.email), '1'); } catch (e) {}
+        state.accGame = null; closeUserMenu(); switchTab('store'); window.scrollTo(0, 0);
+    }
+    window.startTour = function () {
+        if (!state.currentUser || !T.classList.contains('hidden')) return;
+        steps = steps2(); T.classList.remove('hidden'); clearInterval(tick); tick = setInterval(place, 150); show(0);
+    };
+    T.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (e.target.closest('#tour2-skip')) return end();
+        if (e.target.closest('#tour2-next')) return show(si + 1);
+        if (e.target.closest('#tour2-tip') || !target) return;
+        const r = target.getBoundingClientRect();
+        if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) show(si + 1);
+    });
+    /* يشتغل مرة وحدة لكل متابع (حتى اللي شاف القديم) */
+    setInterval(() => {
+        const u = state.currentUser;
+        if (!u || !usersLoaded || u.ban || !T.classList.contains('hidden')) return;
+        if (document.querySelector('[id$="-modal"]:not(.hidden)')) return;
+        try { if (localStorage.getItem(seenKey())) return; } catch (e) { return; }
+        startTour();
+    }, 2500);
+})();
+/* ===== END PRO FOR ALL + POPUPS + BAN + TOUR v2 ===== */
+
 
 renderAnnouncement();
 renderWeeklyEvent();
