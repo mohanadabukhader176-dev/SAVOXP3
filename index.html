@@ -7559,6 +7559,590 @@ window.renderHeaderLogo = function () {
     };
 })();
 /* ===== END SAVO PATCH v3 ===== */
+    /* ===== SAVO PATCH v4: icon slots + Arabic stats + Hay Day card + 2026 recap (added block) ===== */
+/* الصقه قبل السطر:  renderAnnouncement();  (آخر السكربت، بعد patch v3) */
+(function () {
+    const YEAR = 2026;
+    const FE = /\uFE0F/g;
+    const norm = (s) => String(s).replace(FE, '');
+    const N = (v) => Number(v || 0).toLocaleString();
+    const cfgIcons = () => state.settings.siteIcons || {};
+    const cfgRecap = () => state.settings.recap || {};
+    const css = document.createElement('style');
+    css.textContent = `
+    .sv-ico-on{display:inline-block;width:1.15em;height:1.15em;background-position:center;background-size:contain;background-repeat:no-repeat;vertical-align:-.18em}
+    .sv-ico-on::before{content:none!important}
+    body.sv-hd-on #sv-acc .gc{display:none}
+    #recap-modal{background:#150824;z-index:140}
+    .rc-bgl{position:absolute;inset:0}.rc-bgl img{width:100%;height:100%;object-fit:cover}
+    .rc-bgl::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.30),rgba(0,0,0,.72))}
+    .rc-top{position:absolute;top:0;left:0;right:0;padding:calc(12px + env(safe-area-inset-top,0px)) 14px 0;display:flex;gap:10px;align-items:center;z-index:3}
+    .rc-bars{flex:1;display:flex;gap:4px}
+    .rc-bar{flex:1;height:4px;background:rgba(255,255,255,.28);border-radius:4px;overflow:hidden}
+    .rc-bar b{display:block;height:100%;width:0;background:#fff}
+    .rc-bar b.done{width:100%}.rc-bar b.run{animation:rcFill 5.5s linear forwards}
+    @keyframes rcFill{to{width:100%}}
+    .rc-stage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:80px 22px 100px;text-align:center;z-index:2;overflow-y:auto}
+    .rc-stage>*{opacity:0;animation:rcIn .7s cubic-bezier(.22,1,.36,1) forwards}
+    .rc-stage>*:nth-child(2){animation-delay:.12s}.rc-stage>*:nth-child(3){animation-delay:.26s}.rc-stage>*:nth-child(4){animation-delay:.4s}.rc-stage>*:nth-child(5){animation-delay:.55s}
+    @keyframes rcIn{from{opacity:0;transform:translateY(30px) scale(.9)}to{opacity:1;transform:none}}
+    .rc-emo{font-size:76px;line-height:1;animation-name:rcIn,floatSlow!important;animation-duration:.7s,3s!important;animation-iteration-count:1,infinite!important}
+    .rc-img{width:130px;height:130px;object-fit:contain;filter:drop-shadow(0 8px 12px rgba(0,0,0,.6))}
+    .rc-title{font-size:18px;font-weight:900;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.6)}
+    .rc-big{font-size:52px;font-weight:900;line-height:1.15;color:#FFD700;text-shadow:0 4px 0 rgba(0,0,0,.5);word-break:break-word}
+    .rc-sub{font-size:14px;color:#f3f4f6;font-weight:700;line-height:1.7;text-shadow:0 2px 4px rgba(0,0,0,.6)}
+    .rc-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;width:100%;max-width:360px}
+    .rc-tile{background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.2);border-radius:14px;padding:10px;min-width:0}
+    .rc-tile small{display:block;font-size:11px;color:#d1d5db}.rc-tile b{display:block;font-size:16px;color:#fff;margin-top:2px;word-break:break-word}
+    #rc-char{position:absolute;bottom:0;left:50%;transform:translateX(-50%);height:32%;max-width:90%;object-fit:contain;z-index:1;pointer-events:none;opacity:.95}
+    .rc-nav{position:absolute;bottom:calc(18px + env(safe-area-inset-bottom,0px));left:0;right:0;display:flex;justify-content:center;gap:10px;z-index:3}
+    .rc-nav button{background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:999px;padding:8px 22px;font-weight:900;font-size:13px}`;
+    document.head.appendChild(css);
+
+    /* ==========================================================
+       1) خانات صور لكل الإيموجي والأيقونات (لوحة التحكم)
+       ========================================================== */
+    const EMO = {
+        '💎': ['e_gem', 'الجوهرة'], '🎁': ['e_gift', 'الهدية'], '💧': ['e_elixir', 'الإكسير (وقطرة البطاقات)'], '🏆': ['e_trophy', 'الكأس'],
+        '👑': ['e_crown', 'التاج'], '⚔️': ['e_swords', 'السيوف'], '⭐': ['e_star', 'النجمة'], '🛡️': ['e_shield', 'الدرع'],
+        '🎮': ['e_games', 'كل الألعاب'], '🏰': ['e_castle', 'القلعة'], '🌾': ['e_wheat', 'هاي داي'], '📲': ['e_phone', 'التثبيت'],
+        '🃏': ['e_card', 'البطاقة'], '🔒': ['e_lock', 'القفل'], '🏟️': ['e_arena', 'الساحة'], '🥇': ['e_medal', 'الميدالية'],
+        '📦': ['e_box', 'الصندوق'], '🔨': ['e_hammer', 'المطرقة'], '🎖️': ['e_award', 'الوسام'], '🏛️': ['e_capital', 'العاصمة'],
+        '✨': ['e_sparkle', 'اللمعة'], '🚫': ['e_ban', 'الحظر'], '🎬': ['e_movie', 'الملخص'], '🖼️': ['e_picture', 'الصورة'],
+        '📢': ['e_mega', 'الإعلان'], '🔔': ['e_bell', 'الجرس'], '🔥': ['e_fire', 'النار'], '💪': ['e_muscle', 'العضلة']
+    };
+    const EM = {};
+    Object.entries(EMO).forEach(([k, v]) => { EM[norm(k)] = v; });
+    const EK = Object.keys(EM).sort((a, b) => b.length - a.length);
+    const EMO_RE = new RegExp('(' + EK.map(k => k + '\\uFE0F?').join('|') + ')', 'u');
+    const SKIP = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'OPTION', 'TITLE', 'SELECT', 'INPUT']);
+
+    const faKey = (i) => {
+        for (const c of i.classList) {
+            if (/^fa-/.test(c) && !/^fa-(solid|brands|regular|spin|fw|xs|sm|lg|xl|2x|3x)$/.test(c)) return 'fa_' + c.slice(3);
+        }
+        return '';
+    };
+
+    /* ===== قاموس التعريب ===== */
+    const AR_SRC = `member=عضو|admin=كبير|elder=كبير|coLeader=مساعد القائد|leader=القائد|vicePresident=نائب الرئيس|president=الرئيس|senior=عضو كبير|notMember=ليس عضواً|in=مشارك|out=غير مشارك|open=مفتوحة|inviteOnly=بدعوة فقط|closed=مغلقة|true=نعم|false=لا
+name=الاسم|tag=التاغ|expLevel=المستوى|expPoints=نقاط الخبرة|totalExpPoints=مجموع نقاط الخبرة|trophies=الكؤوس|bestTrophies=أعلى كؤوس|highestTrophies=أعلى كؤوس|wins=الانتصارات|losses=الهزائم|battleCount=عدد المعارك|threeCrownWins=فوز بثلاثة تيجان|challengeCardsWon=بطاقات ربحتها من التحديات|challengeMaxWins=أقصى انتصارات بتحدي|tournamentCardsWon=بطاقات البطولات|tournamentBattleCount=معارك البطولات|role=الدور|donations=التبرعات|donationsReceived=التبرعات المستلمة|totalDonations=إجمالي التبرعات|warDayWins=انتصارات يوم الحرب|clanCardsCollected=بطاقات القبيلة|clan=القبيلة|club=النادي|badgeId=رقم الشارة|badgeLevel=مستوى الشارة|clanLevel=مستوى القبيلة|arena=الساحة|id=المعرّف|rawName=الاسم الداخلي|leagueStatistics=إحصائيات الدوري|currentSeason=الموسم الحالي|previousSeason=الموسم السابق|bestSeason=أفضل موسم|rank=الترتيب|badges=الشارات|achievements=الإنجازات|cards=البطاقات|supportCards=بطاقات الدعم|currentDeck=التشكيلة الحالية|currentDeckSupportCards=دعم التشكيلة|currentFavouriteCard=البطاقة المفضلة|starPoints=نقاط النجوم|level=المستوى|starLevel=مستوى النجوم|evolutionLevel=مستوى التطور|maxEvolutionLevel=أقصى تطور|maxLevel=أقصى مستوى|count=العدد|rarity=الندرة|elixirCost=تكلفة الإكسير|currentPathOfLegendSeasonResult=موسم مسار الأساطير الحالي|lastPathOfLegendSeasonResult=موسم مسار الأساطير السابق|bestPathOfLegendSeasonResult=أفضل موسم بمسار الأساطير|leagueNumber=رقم الدوري|league=الدوري|progress=التقدم|townHallLevel=قاعة المدينة|townHallWeaponLevel=سلاح قاعة المدينة|builderHallLevel=قاعة العمال|builderBaseTrophies=كؤوس قاعدة العمال|bestBuilderBaseTrophies=أعلى كؤوس قاعدة العمال|builderBaseLeague=دوري قاعدة العمال|warStars=نجوم الحرب|attackWins=هجمات فائزة|defenseWins=دفاعات فائزة|warPreference=تفضيل الحرب|clanCapitalContributions=مساهمات عاصمة القبيلة|labels=الأوصاف|troops=القوات|heroes=الأبطال|heroEquipment=معدات الأبطال|spells=التعاويذ|playerHouse=منزل اللاعب|elements=العناصر|leagueTier=فئة الدوري|nameColor=لون الاسم|icon=الأيقونة|isQualifiedFromChampionshipChallenge=متأهل من تحدي البطولة|3vs3Victories=انتصارات ثلاثة ضد ثلاثة|soloVictories=انتصارات فردية|duoVictories=انتصارات ثنائية|bestRoboRumbleTime=أفضل وقت بقتال الروبوتات|bestTimeAsBigBrawler=أفضل وقت كمقاتل عملاق|brawlers=الأبطال|totalPrestigeLevel=مستوى البريستيج|currentWinStreak=سلسلة الفوز الحالية|maxWinStreak=أطول سلسلة فوز
+clanScore=نقاط القبيلة|clanWarTrophies=كؤوس حرب القبيلة|warWins=انتصارات الحرب|requiredTrophies=الكؤوس المطلوبة|donationsPerWeek=تبرعات أسبوعية|memberList=قائمة الأعضاء|members=الأعضاء|memberCount=عدد الأعضاء|description=الوصف|type=النوع|location=الموقع|clanPoints=نقاط القبيلة|village=القرية|home=القرية الرئيسية|builderBase=قاعدة العمال|power=القوة|gadgets=الأدوات|starPowers=قوى النجوم|gears=العتاد|highestPowerPlayPoints=أعلى نقاط باور بلاي|items=العناصر|trophyChange=تغير الكؤوس|result=النتيجة|victory=فوز|defeat=هزيمة|draw=تعادل|mode=الوضع|map=الخريطة|clanRank=ترتيب القبيلة|previousClanRank=الترتيب السابق|value=القيمة|target=الهدف|stars=النجوم|info=الوصف|completionInfo=معلومة الإنجاز|clanCapital=عاصمة القبيلة|capitalHallLevel=مستوى قاعة العاصمة|capitalLeague=دوري العاصمة|chatLanguage=لغة الدردشة|warFrequency=تكرار الحرب|warLeague=دوري الحرب|warWinStreak=سلسلة فوز الحرب|warTies=تعادلات الحرب|warLosses=خسائر الحرب|isWarLogPublic=سجل الحرب علني|isFamilyFriendly=مناسب للعائلات|upgradeProgress=تقدم الترقية|equipment=المعدات|supercellId=معرّف سوبرسيل|path=المسار|lastPathOfLegendSeasonResult=نتيجة الموسم السابق|currentPathOfLegend=مسار الأساطير الحالي|bestPathOfLegend=أفضل مسار أساطير|bestLeague=أفضل دوري|currentLeague=الدوري الحالي|startTime=وقت البداية|endTime=وقت النهاية|expLevelShort=المستوى
+Knight=الفارس|Archers=الرماة|Goblins=الأقزام الخضر|Giant=العملاق|P.E.K.K.A=بيكا|Minions=التوابع|Balloon=المنطاد|Witch=الساحرة|Barbarians=البرابرة|Golem=الغولم|Skeletons=الهياكل العظمية|Valkyrie=الفالكيري|Skeleton Army=جيش الهياكل|Bomber=القاذف|Musketeer=حاملة البندقية|Baby Dragon=التنين الصغير|Prince=الأمير|Wizard=الساحر|Mini P.E.K.K.A=بيكا الصغير|Spear Goblins=أقزام الرماح|Giant Skeleton=الهيكل العملاق|Hog Rider=راكب الخنزير|Minion Horde=حشد التوابع|Ice Wizard=ساحر الجليد|Royal Giant=العملاق الملكي|Guards=الحراس|Princess=الأميرة|Dark Prince=الأمير الأسود|Three Musketeers=الفارسات الثلاث|Lava Hound=كلب الحمم|Ice Spirit=روح الجليد|Fire Spirit=روح النار|Miner=عامل المنجم|Sparky=سباركي|Bowler=رامي الصخور|Lumberjack=الحطاب|Battle Ram=كبش القتال|Inferno Dragon=تنين الجحيم|Ice Golem=غولم الجليد|Mega Minion=التابع الضخم|Dart Goblin=قزم السهام|Goblin Gang=عصابة الأقزام|Electro Wizard=ساحر الكهرباء|Elite Barbarians=برابرة النخبة|Hunter=الصياد|Executioner=الجلاد|Bandit=قاطعة الطريق|Royal Recruits=المجندون الملكيون|Night Witch=ساحرة الليل|Bats=الخفافيش|Royal Ghost=الشبح الملكي|Zappies=الصاعقون|Rascals=المشاغبون|Cannon Cart=عربة المدفع|Mega Knight=الفارس الضخم|Skeleton Barrel=برميل الهياكل|Flying Machine=الآلة الطائرة|Wall Breakers=محطمو الجدران|Royal Hogs=الخنازير الملكية|Goblin Giant=العملاق القزم|Fisherman=صياد السمك|Magic Archer=الرامي السحري|Electro Dragon=التنين الكهربائي|Firecracker=رامية المفرقعات|Elixir Golem=غولم الإكسير|Battle Healer=المعالجة المحاربة|Skeleton King=ملك الهياكل|Archer Queen=ملكة الرماة|Golden Knight=الفارس الذهبي|Skeleton Dragons=تنانين الهياكل|Mother Witch=الساحرة الأم|Electro Spirit=روح الكهرباء|Electro Giant=العملاق الكهربائي|Phoenix=العنقاء|Monk=الراهب|Little Prince=الأمير الصغير|Cannon=المدفع|Goblin Hut=كوخ الأقزام|Mortar=الهاون|Inferno Tower=برج الجحيم|Bomb Tower=برج القنابل|Barbarian Hut=كوخ البرابرة|Tesla=برج تيسلا|Elixir Collector=جامع الإكسير|X-Bow=القوس العملاق|Tombstone=شاهد القبر|Furnace=الفرن|Goblin Cage=قفص الأقزام|Goblin Drill=حفارة الأقزام|Fireball=كرة النار|Arrows=السهام|Rage=الغضب|Rocket=الصاروخ|Goblin Barrel=برميل الأقزام|Freeze=التجميد|Mirror=المرآة|Lightning=البرق|Zap=الصعقة|Poison=السم|Graveyard=المقبرة|The Log=الجذع|Tornado=الإعصار|Clone=الاستنساخ|Earthquake=الزلزال|Barbarian Barrel=برميل البرابرة|Heal Spirit=روح الشفاء|Giant Snowball=كرة الثلج العملاقة|Royal Delivery=التوصيل الملكي|Void=الفراغ|Tower Princess=أميرة البرج|Dagger Duchess=دوقة الخناجر|Cannoneer=المدفعي
+Barbarian=البربري|Archer=الرامية|Goblin=القزم الأخضر|Wall Breaker=محطم الجدران|Healer=المعالجة|Dragon=التنين|Minion=التابع|Yeti=اليتي|Dragon Rider=راكب التنين|Electro Titan=العملاق الكهربائي|Root Rider=راكب الجذور|Super Barbarian=البربري الخارق|Super Archer=الرامية الخارقة|Super Giant=العملاق الخارق|Barbarian King=ملك البرابرة|Grand Warden=الحارس العظيم|Royal Champion=البطلة الملكية|Minion Prince=أمير التوابع|Battle Machine=آلة القتال|Battle Copter=مروحية القتال|Lightning Spell=تعويذة البرق|Healing Spell=تعويذة الشفاء|Rage Spell=تعويذة الغضب|Jump Spell=تعويذة القفز|Freeze Spell=تعويذة التجميد|Clone Spell=تعويذة الاستنساخ|Invisibility Spell=تعويذة الإخفاء|Recall Spell=تعويذة الاستدعاء|Poison Spell=تعويذة السم|Earthquake Spell=تعويذة الزلزال|Haste Spell=تعويذة السرعة|Skeleton Spell=تعويذة الهياكل|Bat Spell=تعويذة الخفافيش|Wall Wrecker=محطمة الجدران|Battle Blimp=منطاد القتال|Stone Slammer=قاذفة الحجارة|Siege Barracks=ثكنة الحصار|Log Launcher=قاذفة الجذوع|Flame Flinger=قاذفة اللهب
+Gold Grab=نهب الذهب|Elixir Escapade=نهب الإكسير|Heroic Heist=نهب الإكسير الأسود|Bigger Coffers=خزائن أكبر|Bigger & Better=أكبر وأفضل|Discover New Troops=اكتشاف قوات جديدة|Sweet Victory!=نصر حلو|Unbreakable=لا ينكسر|Friend in Need=صديق وقت الضيق|Sharing is caring=المشاركة اهتمام|Conqueror=الفاتح|War Hero=بطل الحرب|Clan War Wealth=ثروة حرب القبيلة|Games Champion=بطل ألعاب القبيلة|War League Legend=أسطورة دوري الحرب|Nice and Tidy=نظيف ومرتب|Wall Buster=محطم الأسوار|Humiliator=مدمر قاعات المدينة|Union Buster=مدمر أكواخ العمال|Mortar Mauler=مدمر الهاون|Firefighter=مدمر أبراج الجحيم|X-Bow Exterminator=مدمر القوس العملاق|Anti-Artillery=مدمر المدفعية|Well Seasoned=خبير المواسم|Shattered and Scattered=تحطيم وتبعثر
+Ladder=سلم الكؤوس|PvP=لاعب ضد لاعب|pathOfLegend=مسار الأساطير|friendly=ودية|challenge=تحدي|tournament=بطولة|gemGrab=جمع الجواهر|soloShowdown=مواجهة فردية|duoShowdown=مواجهة ثنائية|trioShowdown=مواجهة ثلاثية|brawlBall=كرة القتال|heist=السطو|bounty=الجوائز|siege=الحصار|hotZone=المنطقة الساخنة|knockout=الإقصاء|wipeout=الإبادة|duels=المبارزات
+Unranked=بدون دوري|Bronze League=الدوري البرونزي|Silver League=الدوري الفضي|Gold League=الدوري الذهبي|Crystal League=دوري الكريستال|Master League=دوري الأساتذة|Champion League=دوري الأبطال|Titan League=دوري العمالقة|Legend League=دوري الأساطير
+Shelly=شيلي|Colt=كولت|Bull=بول|Brock=بروك|Rico=ريكو|Spike=سبايك|Barley=بارلي|Jessie=جيسي|Nita=نيتا|Dynamike=دايناميك|El Primo=إل بريمو|Mortis=مورتيس|Crow=كرو|Poco=بوكو|Bo=بو|Piper=بايبر|Pam=بام|Tara=تارا|Darryl=داريل|Penny=بيني|Frank=فرانك|Gene=جين|Tick=تيك|Leon=ليون|Rosa=روزا|Carl=كارل|Bibi=بيبي|8-Bit=ثمانية بت|Sandy=ساندي|Bea=بي|Emz=إمز|Mr. P=السيد`;
+    const AR = {};
+    AR_SRC.split(/[|\n]/).forEach(p => {
+        const i = p.indexOf('=');
+        if (i > 0) AR[p.slice(0, i).trim()] = p.slice(i + 1).trim();
+    });
+    const trn = (s) => {
+        const t = s.trim();
+        return t && AR[t] ? s.replace(t, () => AR[t]) : s;
+    };
+
+    function mkImg(ch, url) {
+        const im = document.createElement('img');
+        im.src = url; im.alt = ''; im.className = 'sv-emo'; im.dataset.emo = ch;
+        im.style.cssText = 'display:inline-block;width:1.15em;height:1.15em;object-fit:contain;vertical-align:-.2em';
+        return im;
+    }
+
+    function procText(tn) {
+        const p = tn.parentNode;
+        if (!p || SKIP.has(p.nodeName)) return;
+        const s = tn.nodeValue;
+        if (!s || !s.trim()) return;
+        const t = s.trim();
+        /* مفاتيح البيانات الخام: arena.name -> الساحة › الاسم */
+        if (p.nodeName === 'SPAN' && p.getAttribute('dir') === 'ltr' && /^[A-Za-z][A-Za-z0-9_.]*$/.test(t) && p.closest && p.closest('#sv-full')) {
+            const parts = t.split('.').map(k => AR[k] || k);
+            if (parts.some((x, i) => x !== t.split('.')[i])) { tn.nodeValue = parts.join(' › '); p.setAttribute('dir', 'rtl'); return; }
+        }
+        if (EMO_RE.test(s)) {
+            const I = cfgIcons();
+            const pieces = s.split(EMO_RE);
+            let any = false;
+            const frag = document.createDocumentFragment();
+            pieces.forEach((pc, i) => {
+                if (i % 2 === 1) {
+                    const url = I[(EM[norm(pc)] || [])[0]];
+                    if (url) { frag.appendChild(mkImg(pc, url)); any = true; }
+                    else frag.appendChild(document.createTextNode(pc));
+                } else if (pc) frag.appendChild(document.createTextNode(trn(pc)));
+            });
+            if (any) { p.replaceChild(frag, tn); return; }
+        }
+        const r = trn(s);
+        if (r !== s) tn.nodeValue = r;
+    }
+
+    function procIcon(i) {
+        if (i.classList.contains('sv-ico-on')) return;
+        const k = faKey(i);
+        const u = k && cfgIcons()[k];
+        if (!u) return;
+        i.classList.add('sv-ico-on');
+        i.style.backgroundImage = 'url("' + String(u).replace(/"/g, '%22') + '")';
+    }
+
+    function procAttrs(n) {
+        const list = n.querySelectorAll ? [...n.querySelectorAll('[title],[alt]')] : [];
+        if (n.getAttribute && (n.hasAttribute('title') || n.hasAttribute('alt'))) list.push(n);
+        list.forEach(x => ['title', 'alt'].forEach(a => {
+            const v = x.getAttribute(a);
+            if (v && AR[v.trim()]) x.setAttribute(a, AR[v.trim()]);
+        }));
+    }
+
+    function scan(n) {
+        if (n.nodeType === 3) { procText(n); return; }
+        if (n.nodeType !== 1 || SKIP.has(n.nodeName)) return;
+        const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+        const list = [];
+        let x;
+        while ((x = w.nextNode())) list.push(x);
+        list.forEach(procText);
+        if (n.nodeName === 'I') procIcon(n);
+        n.querySelectorAll('i').forEach(procIcon);
+        procAttrs(n);
+    }
+
+    const pend = new Set();
+    let sched = false;
+    new MutationObserver((ms) => {
+        ms.forEach(m => {
+            m.addedNodes.forEach(n => pend.add(n));
+            if (m.type === 'characterData') pend.add(m.target);
+        });
+        if (!sched) {
+            sched = true;
+            requestAnimationFrame(() => {
+                sched = false;
+                const l = [...pend];
+                pend.clear();
+                l.forEach(n => { if (n.isConnected) scan(n); });
+            });
+        }
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+
+    function revertAll() {
+        document.querySelectorAll('img.sv-emo').forEach(im => im.replaceWith(document.createTextNode(im.dataset.emo)));
+        document.querySelectorAll('i.sv-ico-on').forEach(i => { i.classList.remove('sv-ico-on'); i.style.backgroundImage = ''; });
+    }
+
+    let iconSig = null;
+    const elixirStyle = document.createElement('style');
+    document.head.appendChild(elixirStyle);
+    setInterval(() => {
+        const I = cfgIcons();
+        const sig = JSON.stringify(I);
+        if (sig === iconSig) return;
+        iconSig = sig;
+        revertAll();
+        const u = I.e_elixir;
+        elixirStyle.textContent = u ? `.cr-elixir-drop{background:url("${String(u).replace(/"/g, '%22')}") center/contain no-repeat!important;border:0!important;border-radius:0!important;transform:none!important;box-shadow:none!important;width:26px!important;height:30px!important}.cr-elixir-drop span{transform:none!important;margin-top:5px;text-shadow:0 1px 3px #000}` : '';
+        scan(document.body);
+    }, 1000);
+    scan(document.body);
+
+    /* ===== لوحة الأدمن: خانات الأيقونات ===== */
+    const FIELD = 'flex-1 min-w-0 bg-black/60 border border-supercellCardBorder rounded px-2 py-1 text-[11px] text-white';
+    const anchorBtn = document.querySelector('#atab-settings button[onclick="saveAdminSettings()"]');
+    if (anchorBtn) {
+        anchorBtn.insertAdjacentHTML('beforebegin', '<details id="sv-icons-box" class="flex flex-col gap-2 pt-2 border-t border-supercellCardBorder"><summary class="font-black text-[11px] text-supercellGold cursor-pointer">🖼️ صور كل الإيموجي والأيقونات بالموقع</summary><div id="sv-icons-in" class="flex flex-col gap-1.5 mt-2"></div></details>');
+        anchorBtn.insertAdjacentHTML('beforebegin', '<details id="sv-recap-box" class="flex flex-col gap-2 pt-2 border-t border-supercellCardBorder"><summary class="font-black text-[11px] text-supercellGold cursor-pointer">🎬 إعدادات ملخص الإنجازات (السعر والصور)</summary><div id="sv-recap-in" class="flex flex-col gap-1.5 mt-2"></div></details>');
+    }
+    function renderIconsAdmin() {
+        const b = el('sv-icons-in');
+        if (!b) return;
+        const I = cfgIcons();
+        const fa = new Set();
+        document.querySelectorAll('i').forEach(i => { const k = faKey(i); if (k) fa.add(k); });
+        const row = (k, label, prev) => `<div data-ikrow="${esc(k + ' ' + label)}" class="flex items-center gap-1.5 bg-black/40 border border-supercellCardBorder p-1.5 rounded"><span class="w-28 shrink-0 text-[11px] text-white truncate">${prev} ${esc(label)}</span><input type="text" data-ik="${esc(k)}" dir="ltr" value="${esc(I[k] || '')}" placeholder="رابط الصورة (فارغ = الافتراضي)" class="${FIELD}"></div>`;
+        b.innerHTML = `<input type="text" placeholder="ابحث عن أيقونة..." oninput="svIcoFilter(this.value)" class="bg-black/60 border border-supercellCardBorder rounded px-2 py-1.5 text-xs text-white">
+            <div class="text-[10px] text-supercellBlue font-bold">الإيموجي</div>
+            ${Object.entries(EMO).map(([ch, [k, l]]) => row(k, l, '<span data-noprev>' + ch + '</span>')).join('')}
+            <div class="text-[10px] text-supercellBlue font-bold">أيقونات الواجهة</div>
+            ${[...fa].sort().map(k => row(k, k.slice(3), '<i class="fa-solid ' + k.replace('fa_', 'fa-') + '"></i>')).join('')}
+            <button onclick="svIcoSave()" class="btn-gold py-2 rounded text-black font-black text-xs mt-1">حفظ الأيقونات</button>`;
+    }
+    window.svIcoFilter = (q) => {
+        q = String(q || '').trim().toLowerCase();
+        document.querySelectorAll('#sv-icons-in [data-ikrow]').forEach(r => r.classList.toggle('hidden', !!q && !r.dataset.ikrow.toLowerCase().includes(q)));
+    };
+    window.svIcoSave = () => {
+        if (!isAdminUser()) return;
+        const o = {};
+        document.querySelectorAll('#sv-icons-in [data-ik]').forEach(i => { const v = i.value.trim(); if (v) o[i.dataset.ik] = v; });
+        set(ref(db, 'settings/siteIcons'), Object.keys(o).length ? o : null)
+            .then(() => showToast('تم حفظ الأيقونات!'))
+            .catch(() => showToast('حدث خطأ أثناء الحفظ.', 'error'));
+    };
+
+    /* ==========================================================
+       2) بطاقة هاي داي بنفس نمط باقي الألعاب
+       ========================================================== */
+    document.body.insertAdjacentHTML('beforeend', `
+    <div id="hd-edit-modal" class="fixed inset-0 z-[110] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 hidden">
+        <div class="panel-card w-full max-w-xs p-4 flex flex-col gap-2.5">
+            <div class="flex items-center justify-between border-b border-supercellCardBorder pb-2">
+                <h3 class="font-black text-sm text-supercellGold">🌾 بيانات مزرعتي</h3>
+                <button onclick="hdEditClose()" class="text-gray-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <input id="hde-name" class="gc-in" maxlength="30" placeholder="اسم المزرعة">
+            <input id="hde-tag" dir="ltr" class="gc-in" maxlength="16" placeholder="التاغ (مثال: #ABC123)">
+            <input id="hde-level" type="number" min="1" class="gc-in" placeholder="المستوى">
+            <input id="hde-hood" class="gc-in" maxlength="30" placeholder="اسم الحي (اختياري)">
+            <button onclick="hdEditSave()" class="btn-gold py-2.5 rounded-xl text-black font-black text-sm">حفظ</button>
+        </div>
+    </div>`);
+    el('sv-acc').insertAdjacentHTML('afterend', '<div id="sv-hdcard"></div>');
+    const prevGcAsk = window.gcAsk;
+    window.gcAsk = function (g, must) {
+        if (g === 'hd' && state.currentUser) { hdEditOpen(); return; }
+        return prevGcAsk(g, must);
+    };
+    window.hdEditOpen = function () {
+        const h = (state.currentUser && state.currentUser.hayday) || {};
+        el('hde-name').value = h.name || '';
+        el('hde-tag').value = h.tag || '';
+        el('hde-level').value = h.level || '';
+        el('hde-hood').value = h.hood || '';
+        el('hd-edit-modal').classList.remove('hidden');
+    };
+    window.hdEditClose = () => el('hd-edit-modal').classList.add('hidden');
+    window.hdEditSave = async function () {
+        const u = state.currentUser;
+        if (!u) return;
+        const name = el('hde-name').value.trim(), level = Number(el('hde-level').value);
+        let tag = el('hde-tag').value.trim().toUpperCase();
+        if (tag && !tag.startsWith('#')) tag = '#' + tag;
+        if (!name || !(level > 0)) { showToast('اكتب اسم المزرعة ومستواها.', 'error'); return; }
+        const h = { name, level, tag, hood: el('hde-hood').value.trim() };
+        try {
+            await update(ref(db, 'users/' + dbKeyOf(u.email)), { hayday: h, 'playsGames/hd': true, gamesAsked: true });
+            u.hayday = h;
+            hdEditClose();
+            showToast('تم حفظ بيانات مزرعتك ✅');
+            hdLast = '';
+            hdDraw();
+        } catch (e) { showToast('تعذر الحفظ، جرب مرة تانية.', 'error'); }
+    };
+    const accGameOf = (u) => state.accGame || u.game || 'cr';
+    let hdLast = '';
+    function hdDraw() {
+        const u = state.currentUser, box = el('sv-hdcard');
+        if (!box) return;
+        const on = !!u && accGameOf(u) === 'hd';
+        document.body.classList.toggle('sv-hd-on', on);
+        if (!on) { if (box.innerHTML) box.innerHTML = ''; hdLast = ''; return; }
+        const h = u.hayday;
+        const url = (state.settings.gameIcons || {}).hd;
+        const logo = `<div class="gc-logo">${url ? `<img src="${esc(url)}" alt="" class="w-full h-full object-contain">` : '🌾'}</div>`;
+        const tile = (l, v) => `<div class="bg-black/35 rounded-xl p-2 text-center min-w-0"><div class="text-[10px] text-gray-200">${l}</div><div class="font-black text-sm text-white truncate" dir="auto">${esc(v)}</div></div>`;
+        const inner = (!h || (u.playsGames && u.playsGames.hd === false))
+            ? `<div class="text-center text-xs text-white py-2">سجّل مزرعتك لتفتح البطاقة</div><button onclick="hdEditOpen()" class="btn-gold py-2.5 rounded-xl text-black font-black text-xs">سجّل مزرعتي</button>`
+            : `<div class="text-center"><div class="font-black text-lg text-white" dir="auto">${esc(h.name)}</div><div class="text-[11px] text-gray-100" dir="ltr">${esc(h.tag || '')}</div></div>
+               <div class="grid grid-cols-3 gap-2">${tile('المستوى', h.level)}${tile('🏘️ الحي', h.hood || '-')}${tile('🏷️ التاغ', h.tag || '-')}</div>
+               <button onclick="hdEditOpen()" class="text-[11px] text-white underline">تعديل</button>`;
+        const html = `<div class="gc" style="background:linear-gradient(160deg,#6fbf3a,#1f4d14);border-color:#ffe082"><span class="gc-mark">🌾</span><div class="relative flex items-center gap-2">${logo}<h4 class="font-black text-base text-white game-badge">هاي داي</h4></div><div class="relative flex flex-col gap-2">${inner}</div></div>`;
+        if (html !== hdLast) { box.innerHTML = hdLast = html; }
+    }
+    setInterval(hdDraw, 1000);
+
+    /* ==========================================================
+       3) ملخص إنجازاتي 2026 (شرائح متحركة بالكود، 100 جوهرة)
+       ========================================================== */
+    const TH = {
+        cr: { name: 'كلاش رويال', bg: 'linear-gradient(160deg,#2f7de1,#0b2559)', line: '#ffd54a', emo: '👑' },
+        coc: { name: 'كلاش أوف كلانس', bg: 'linear-gradient(160deg,#d32f2f,#4a0b0b)', line: '#ffb300', emo: '⚔️' },
+        bs: { name: 'براول ستارز', bg: 'linear-gradient(160deg,#ffb300,#5b1a8e)', line: '#ffee58', emo: '⭐' },
+        hd: { name: 'هاي داي', bg: 'linear-gradient(160deg,#6fbf3a,#1f4d14)', line: '#ffe082', emo: '🌾' }
+    };
+    const SLIDE_LBL = {
+        intro: 'البداية', battles: 'المعارك', wins: 'الانتصارات', crowns: 'التيجان الثلاثة', trophies: 'الكؤوس', cards: 'البطاقات',
+        elixir: 'الإكسير', community: 'المجتمع/التبرعات', challenges: 'التحديات', war: 'الحرب', heroes: 'الأبطال', army: 'الجيش',
+        builder: 'قاعدة العمال', achievements: 'الإنجازات', victories: 'الانتصارات (براول)', brawlers: 'أبطال براول', progress: 'تقدمك', outro: 'الختام'
+    };
+    const EMO_DEF = { intro: '🎬', battles: '⚔️', wins: '🏆', crowns: '👑', trophies: '🏆', cards: '🃏', elixir: '💧', community: '🎁', challenges: '🎖️', war: '🛡️', heroes: '👑', army: '⚔️', builder: '🔨', achievements: '⭐', victories: '🥇', brawlers: '⭐', progress: '✨', outro: '💎' };
+    const recapPrice = () => { const p = Number(cfgRecap().price); return p > 0 ? p : 100; };
+    const rkey = (g) => g + '_' + YEAR;
+    const owned = (u, g) => !!(u && ((u.recapOwned && u.recapOwned[rkey(g)]) || isAdminUser(u)));
+    const tagOf = (u, g) => normalizeTag((u.gameTags && u.gameTags[g]) || ((u.game || 'cr') === g ? u.tag : ''));
+    const sum = (a, f) => (a || []).reduce((s, x) => s + (Number(f(x)) || 0), 0);
+    const isMaxC = (c) => Number(c.level) >= Number(c.maxLevel);
+
+    const store = {};
+    async function fetchP(g, tag) {
+        const k = g + tag, o = store[k];
+        if (o && Date.now() - o.t < 120000) return o.d;
+        const r = await fetch(`${CR_WORKER_URL}?game=${g}&tag=${encodeURIComponent(tag)}`);
+        const d = await r.json();
+        if (!r.ok || !d.name) throw new Error('x');
+        store[k] = { d, t: Date.now() };
+        return d;
+    }
+
+    function snapOf(g, d, u) {
+        let o;
+        if (g === 'cr') {
+            const c = d.cards || [];
+            o = { trophies: d.trophies, best: d.bestTrophies, level: d.expLevel, wins: d.wins, losses: d.losses, battles: d.battleCount, crowns: d.threeCrownWins, cards: c.length, maxed: c.filter(isMaxC).length, donations: d.totalDonations, warWins: d.warDayWins };
+        } else if (g === 'coc') {
+            o = { trophies: d.trophies, best: d.bestTrophies, level: d.townHallLevel, warStars: d.warStars, atk: d.attackWins, def: d.defenseWins, donations: d.donations, stars: sum(d.achievements, a => a.stars), heroes: sum(d.heroes, h => h.level) };
+        } else if (g === 'bs') {
+            const b = d.brawlers || [];
+            o = { trophies: d.trophies, best: d.highestTrophies, level: d.expLevel, v3: d['3vs3Victories'], solo: d.soloVictories, duo: d.duoVictories, brawlers: b.length, maxed: b.filter(x => x.power >= 11).length };
+        } else {
+            o = { level: u && u.hayday && u.hayday.level };
+        }
+        Object.keys(o).forEach(k => { o[k] = Number(o[k]) || 0; });
+        return o;
+    }
+
+    async function ensureSnap(u, g, d) {
+        if (u.snaps && u.snaps[rkey(g)]) return;
+        const s = snapOf(g, d, u);
+        s.t = serverNow();
+        await runTransaction(ref(db, 'users/' + dbKeyOf(u.email) + '/snaps/' + rkey(g)), (cur) => cur || s);
+    }
+
+    /* لقطة تلقائية أول مرة لكل لعبة (لحساب الفرق خلال السنة) */
+    const tried = new Set();
+    setInterval(async () => {
+        const u = state.currentUser;
+        if (!u || !usersLoaded) return;
+        for (const g of ['cr', 'coc', 'bs', 'hd']) {
+            const tk = u.email + g;
+            if (tried.has(tk) || (u.snaps && u.snaps[rkey(g)])) continue;
+            if (g === 'hd') { if (u.hayday) { tried.add(tk); try { await ensureSnap(u, g, null); } catch (e) {} } continue; }
+            const tag = tagOf(u, g);
+            if (!tag || (u.playsGames && u.playsGames[g] === false)) continue;
+            tried.add(tk);
+            try { await ensureSnap(u, g, await fetchP(g, tag)); } catch (e) {}
+        }
+    }, 6000);
+
+    /* ===== بناء الشرائح ===== */
+    function deltaSlide(S, S0, defs) {
+        const items = [];
+        if (S0) defs.forEach(([k, l]) => { if (S0[k] != null) { const df = (S[k] || 0) - (S0[k] || 0); items.push([l, (df > 0 ? '+' : '') + N(df)]); } });
+        const changed = items.some(x => !/^[+-]?0$/.test(x[1]));
+        const since = S0 && S0.t ? new Date(S0.t).toLocaleDateString('ar') : '';
+        return {
+            id: 'progress', title: 'تقدمك خلال السنة',
+            big: changed ? 'ما شاء الله 🔥' : 'بدأنا نتابعك',
+            sub: changed ? `الفرق منذ ${since}` : 'صرنا نسجّل تقدمك من اليوم، ارجع بعد فترة وشوف كم تطورت!',
+            items: changed ? items : []
+        };
+    }
+    const outro = (g, rank) => ({ id: 'outro', title: rank || `رحلتك في ${TH[g].name}`, big: `عام ${YEAR}`, sub: 'شكراً لأنك جزء من مجتمع SAVO XP 💎' });
+
+    function slides(g, d, u) {
+        const S = snapOf(g, d, u), S0 = u.snaps && u.snaps[rkey(g)];
+        if (g === 'cr') {
+            const cards = d.cards || [], deck = d.currentDeck || [];
+            const hrs = Math.round(S.battles * 3 / 60), tot = S.wins + S.losses, wr = tot ? S.wins / tot * 100 : 0;
+            const avg = deck.length ? (deck.reduce((s, c) => s + (c.elixirCost || 0), 0) / deck.length).toFixed(1) : '-';
+            const rank = wr >= 65 ? 'لقبك: أسطورة الساحة 👑' : wr >= 55 ? 'لقبك: محارب متمرس ⚔️' : wr >= 45 ? 'لقبك: لاعب صاعد 🔥' : 'لقبك: مقاتل صبور 💪';
+            const clan = d.clan && d.clan.name || 'بدون قبيلة';
+            return [
+                { id: 'intro', title: `ملخصك في كلاش رويال ${YEAR}`, big: d.name, sub: `المستوى ${S.level} • ${d.tag || ''}` },
+                { id: 'battles', title: 'عدد معاركك', big: S.battles, sub: `يعني تقريباً ${N(hrs)} ساعة لعب (تقدير)` },
+                { id: 'wins', title: 'انتصاراتك', big: S.wins, sub: `نسبة الفوز ${wr.toFixed(1)}%`, items: [['فوز', N(S.wins)], ['خسارة', N(S.losses)]] },
+                { id: 'crowns', title: 'انتصارات التيجان الثلاثة', big: S.crowns, sub: S.wins ? `${(S.crowns / S.wins * 100).toFixed(1)}% من انتصاراتك` : '' },
+                { id: 'trophies', title: 'كؤوسك', big: S.trophies, sub: `أعلى كؤوس وصلتها ${N(S.best)}`, items: d.currentPathOfLegendSeasonResult ? [['كؤوس مسار الأبطال', N(d.currentPathOfLegendSeasonResult.trophies)], ['الترتيب', d.currentPathOfLegendSeasonResult.rank ? '#' + N(d.currentPathOfLegendSeasonResult.rank) : '-']] : [] },
+                { id: 'cards', title: 'بطاقاتك', big: S.maxed, sub: `بطاقة وصلت للحد الأقصى من ${S.cards}`, items: [['البطاقة المفضلة', d.currentFavouriteCard && d.currentFavouriteCard.name || '-'], ['بطاقات متطورة', N(cards.filter(c => c.evolutionLevel > 0).length)], ['بطاقات بمستوى نجوم', N(cards.filter(c => c.starLevel > 0).length)], ['أقرب للماكس', N(cards.filter(c => !isMaxC(c)).length) + ' بطاقة']] },
+                { id: 'elixir', title: 'الإكسير الذي صرفته (تقدير)', big: S.battles * 70, sub: 'تقدير تقريبي: حوالي 70 إكسير بكل معركة', items: [['متوسط تكلفة تشكيلتك', avg + ' 💧'], ['ذهب/إكسير فعلي', 'غير متاح من اللعبة']] },
+                { id: 'community', title: 'روحك الجماعية', big: S.donations, sub: `إجمالي تبرعاتك • ${clan}`, items: [['انتصارات الحرب', N(S.warWins)], ['بطاقات القبيلة', N(d.clanCardsCollected)]] },
+                { id: 'challenges', title: 'التحديات والبطولات', big: Number(d.challengeMaxWins) || 0, sub: 'أقصى انتصارات بتحدي', items: [['بطاقات التحديات', N(d.challengeCardsWon)], ['بطاقات البطولات', N(d.tournamentCardsWon)]] },
+                deltaSlide(S, S0, [['trophies', 'الكؤوس'], ['wins', 'الانتصارات'], ['battles', 'المعارك'], ['level', 'المستوى'], ['maxed', 'بطاقات ماكس']]),
+                outro(g, rank)
+            ];
+        }
+        if (g === 'coc') {
+            const troops = (d.troops || []).filter(t => t.village === 'home'), heroes = d.heroes || [];
+            const top = heroes.slice().sort((a, b) => b.level - a.level)[0];
+            return [
+                { id: 'intro', title: `ملخصك في كلاش أوف كلانس ${YEAR}`, big: d.name, sub: `قاعة المدينة ${S.level} • ${d.tag || ''}` },
+                { id: 'trophies', title: 'كؤوسك', big: S.trophies, sub: `أعلى كؤوس ${N(S.best)}` },
+                { id: 'war', title: 'نجوم الحرب', big: S.warStars, sub: 'نجمة جمعتها بالحروب', items: [['هجمات فائزة', N(S.atk)], ['دفاعات فائزة', N(S.def)]] },
+                { id: 'heroes', title: 'أبطالك', big: S.heroes, sub: 'مجموع مستويات أبطالك', items: top ? [['أقوى بطل', top.name], ['مستواه', N(top.level)]] : [] },
+                { id: 'army', title: 'جيشك', big: troops.filter(t => t.level >= t.maxLevel).length, sub: `قوة ماكس من ${troops.length}`, items: [['التعاويذ', N((d.spells || []).length)], ['معدات الأبطال', N((d.heroEquipment || []).length)]] },
+                { id: 'community', title: 'روحك الجماعية', big: S.donations, sub: 'تبرعات هالموسم', items: [['مستلمة', N(d.donationsReceived)], ['عاصمة القبيلة', N(d.clanCapitalContributions)]] },
+                { id: 'builder', title: 'قاعدة العمال', big: Number(d.builderBaseTrophies) || 0, sub: 'كؤوس قاعدة العمال', items: [['قاعة العمال', N(d.builderHallLevel)], ['أعلى كؤوس', N(d.bestBuilderBaseTrophies)]] },
+                { id: 'achievements', title: 'إنجازاتك', big: S.stars, sub: 'نجمة جمعتها من الإنجازات', items: [['إنجازات 3 نجوم', N((d.achievements || []).filter(a => a.stars >= 3).length)], ['من أصل', N((d.achievements || []).length)]] },
+                deltaSlide(S, S0, [['trophies', 'الكؤوس'], ['warStars', 'نجوم الحرب'], ['atk', 'هجمات فائزة'], ['level', 'قاعة المدينة'], ['heroes', 'مستويات الأبطال']]),
+                outro(g)
+            ];
+        }
+        if (g === 'bs') {
+            const b = d.brawlers || [], best = b.slice().sort((x, y) => y.trophies - x.trophies)[0];
+            return [
+                { id: 'intro', title: `ملخصك في براول ستارز ${YEAR}`, big: d.name, sub: `المستوى ${S.level} • ${d.tag || ''}` },
+                { id: 'trophies', title: 'كؤوسك', big: S.trophies, sub: `أعلى كؤوس ${N(S.best)}` },
+                { id: 'victories', title: 'انتصاراتك', big: S.v3 + S.solo + S.duo, sub: 'مجموع كل الانتصارات', items: [['3 ضد 3', N(S.v3)], ['فردي', N(S.solo)], ['زوجي', N(S.duo)]] },
+                { id: 'brawlers', title: 'أبطالك', big: S.brawlers, sub: `منهم ${S.maxed} بالقوة القصوى`, items: best ? [['أفضل بطل', best.name], ['كؤوسه', N(best.trophies)]] : [] },
+                deltaSlide(S, S0, [['trophies', 'الكؤوس'], ['v3', '3 ضد 3'], ['solo', 'فردي'], ['duo', 'زوجي'], ['brawlers', 'الأبطال'], ['level', 'المستوى']]),
+                outro(g)
+            ];
+        }
+        const h = u.hayday || {};
+        return [
+            { id: 'intro', title: `ملخصك في هاي داي ${YEAR}`, big: h.name || 'مزرعتي', sub: `المستوى ${h.level || '-'}${h.hood ? ' • حي ' + h.hood : ''}` },
+            deltaSlide(S, S0, [['level', 'المستوى']]),
+            { id: 'outro', title: 'مزرعتك', big: `عام ${YEAR}`, sub: 'هاي داي ما بتوفر بياناتها، فحدّث مستواك من «تعديل» لنتابع تقدمك.' }
+        ];
+    }
+
+    /* ===== العارض ===== */
+    document.body.insertAdjacentHTML('beforeend', `
+    <div id="recap-modal" class="fixed inset-0 hidden">
+        <div id="rc-bgl" class="rc-bgl"></div>
+        <div class="rc-top"><div id="rc-bars" class="rc-bars" dir="ltr"></div><button onclick="rcClose()" class="text-white text-xl w-9 h-9 rounded-full bg-black/50 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button></div>
+        <div id="rc-stage" class="rc-stage" onclick="rcNext()"></div>
+        <img id="rc-char" alt="" class="hidden">
+        <div class="rc-nav"><button onclick="rcPrev()">رجوع</button><button onclick="rcNext()">التالي</button></div>
+    </div>`);
+    const RC = { list: [], i: 0, g: null, timer: null };
+    function rcShow(i) {
+        clearTimeout(RC.timer);
+        RC.i = i;
+        const s = RC.list[i], R = cfgRecap(), g = RC.g, th = TH[g];
+        const bgUrl = (R.bg || {})[g], charUrl = (R.char || {})[g], imgUrl = (R.slides || {})[s.id];
+        el('rc-bgl').style.background = th.bg;
+        el('rc-bgl').innerHTML = bgUrl ? `<img src="${esc(bgUrl)}" alt="" onerror="this.remove()">` : '';
+        const ch = el('rc-char');
+        ch.classList.toggle('hidden', !charUrl);
+        if (charUrl) ch.src = charUrl;
+        el('rc-bars').innerHTML = RC.list.map((_, k) => `<span class="rc-bar"><b class="${k < i ? 'done' : k === i ? 'run' : ''}"></b></span>`).join('');
+        const num = typeof s.big === 'number';
+        el('rc-stage').innerHTML = `
+            ${imgUrl ? `<img class="rc-img" src="${esc(imgUrl)}" alt="">` : `<div class="rc-emo">${EMO_DEF[s.id] || th.emo}</div>`}
+            <div class="rc-title">${esc(s.title)}</div>
+            <div class="rc-big" ${num ? `data-cn="${s.big}"` : ''}>${num ? '0' : esc(s.big)}</div>
+            ${s.sub ? `<div class="rc-sub">${esc(s.sub)}</div>` : ''}
+            ${s.items && s.items.length ? `<div class="rc-grid">${s.items.map(([l, v]) => `<div class="rc-tile"><small>${esc(l)}</small><b>${esc(v)}</b></div>`).join('')}</div>` : ''}`;
+        el('rc-stage').querySelectorAll('[data-cn]').forEach(n => {
+            const t = Number(n.dataset.cn), t0 = performance.now();
+            (function step(now) {
+                const k = Math.min(1, (now - t0) / 1600), e = 1 - Math.pow(1 - k, 3);
+                n.textContent = Math.round(t * e).toLocaleString();
+                if (k < 1 && n.isConnected) requestAnimationFrame(step);
+            })(t0);
+        });
+        if (i < RC.list.length - 1) RC.timer = setTimeout(() => rcShow(i + 1), 5500);
+    }
+    window.rcNext = () => { if (RC.i < RC.list.length - 1) rcShow(RC.i + 1); else rcClose(); };
+    window.rcPrev = () => { if (RC.i > 0) rcShow(RC.i - 1); };
+    window.rcClose = () => { clearTimeout(RC.timer); el('recap-modal').classList.add('hidden'); };
+
+    let busyR = false;
+    async function rcStart(g) {
+        const u = state.currentUser;
+        if (!u || busyR) return;
+        busyR = true;
+        try {
+            let d = null;
+            if (g !== 'hd') {
+                const tag = tagOf(u, g);
+                if (!tag) { showToast('سجّل حسابك بهاي اللعبة أولاً.', 'error'); gcAsk(g); return; }
+                showToast('جاري تجهيز ملخصك...');
+                d = await fetchP(g, tag);
+            } else if (!u.hayday) { showToast('سجّل مزرعتك أولاً.', 'error'); hdEditOpen(); return; }
+            RC.g = g;
+            RC.list = slides(g, d, u);
+            el('recap-modal').classList.remove('hidden');
+            rcShow(0);
+            if (d || g === 'hd') ensureSnap(u, g, d).catch(() => {});
+        } catch (e) {
+            showToast('تعذر جلب بياناتك، حاول مرة أخرى.', 'error');
+        } finally { busyR = false; }
+    }
+
+    window.recapOpen = async function (g) {
+        const u = state.currentUser;
+        if (!u) { openLoginModal(); return; }
+        if (owned(u, g)) return rcStart(g);
+        const price = recapPrice();
+        if ((u.xp || 0) < price) { showToast(`تحتاج ${price} جوهرة لفتح الملخص.`, 'error'); return; }
+        if (!confirm(`فتح ملخص إنجازاتك في ${TH[g].name} لعام ${YEAR} مقابل ${price} جوهرة؟`)) return;
+        let out = 'err';
+        try {
+            await runTransaction(ref(db, 'users/' + dbKeyOf(u.email)), (cur) => {
+                if (!cur) { out = 'err'; return cur; }
+                if (cur.recapOwned && cur.recapOwned[rkey(g)]) { out = 'own'; return; }
+                if ((cur.xp || 0) < price) { out = 'poor'; return; }
+                cur.xp = cur.xp - price;
+                cur.recapOwned = cur.recapOwned || {};
+                cur.recapOwned[rkey(g)] = serverNow();
+                cur.earningsHistory = cur.earningsHistory || [];
+                const d = new Date(), p = (n) => String(n).padStart(2, '0');
+                cur.earningsHistory.push({ source: `شراء ملخص الإنجازات (${TH[g].name})`, reward: -price, timestamp: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}` });
+                out = 'ok';
+                return cur;
+            });
+        } catch (e) { showToast('تعذر إتمام العملية، حاول مرة أخرى.', 'error'); return; }
+        if (out === 'ok' || out === 'own') {
+            u.recapOwned = Object.assign({}, u.recapOwned, { [rkey(g)]: Date.now() });
+            if (out === 'ok') launchConfetti();
+            rcStart(g);
+        } else if (out === 'poor') showToast('رصيدك من الجواهر لا يكفي.', 'error');
+        else showToast('تعذر إتمام العملية.', 'error');
+    };
+
+    /* زر الملخص أعلى صفحة «تفاصيل حسابي» */
+    el('sv-acc').insertAdjacentHTML('beforebegin', '<div id="sv-recap"></div>');
+    let rLast = '';
+    function recapDraw() {
+        const u = state.currentUser, box = el('sv-recap');
+        if (!box) return;
+        if (!u) { box.innerHTML = ''; rLast = ''; return; }
+        const g = accGameOf(u);
+        if (!TH[g]) return;
+        const th = TH[g], has = owned(u, g), price = recapPrice();
+        const html = `<button onclick="recapOpen('${g}')" class="w-full rounded-2xl p-3 flex items-center justify-between gap-2 text-right" style="background:${th.bg};border:3px solid ${th.line};box-shadow:0 6px 0 rgba(0,0,0,.45)">
+            <div class="flex items-center gap-2 min-w-0"><span class="text-3xl">🎬</span><div class="min-w-0"><div class="font-black text-sm text-white">ملخص إنجازاتي ${YEAR}</div><div class="text-[11px] text-gray-100 truncate">${th.name} • شرائح متحركة بكل إنجازاتك</div></div></div>
+            <span class="shrink-0 rounded-full px-3 py-1.5 text-xs font-black ${has ? 'bg-emerald-500 text-black' : 'bg-black/60 text-supercellBlue'}">${has ? 'شاهد ▶' : '💎 ' + price}</span></button>`;
+        if (html !== rLast) { box.innerHTML = rLast = html; }
+    }
+    setInterval(recapDraw, 1000);
+
+    /* لوحة الأدمن: السعر وصور الملخص */
+    function renderRecapAdmin() {
+        const b = el('sv-recap-in');
+        if (!b) return;
+        const R = cfgRecap();
+        const inp = (id, v, ph) => `<input type="text" id="${id}" dir="ltr" value="${esc(v || '')}" placeholder="${ph}" class="${FIELD}">`;
+        b.innerHTML = `<div class="flex items-center gap-2"><span class="text-[11px] text-white w-28 shrink-0">السعر بالجواهر</span><input type="number" id="rcA-price" min="1" value="${esc(R.price || 100)}" class="${FIELD}"></div>
+            <div class="text-[10px] text-supercellBlue font-bold">خلفية + صورة شخصية لكل لعبة</div>
+            ${Object.keys(TH).map(g => `<div class="flex flex-col gap-1 bg-black/40 border border-supercellCardBorder p-1.5 rounded"><span class="text-[11px] text-white">${TH[g].name}</span>${inp('rcA-bg-' + g, (R.bg || {})[g], 'رابط صورة الخلفية')}${inp('rcA-ch-' + g, (R.char || {})[g], 'رابط صورة الشخصية (تظهر تحت)')}</div>`).join('')}
+            <div class="text-[10px] text-supercellBlue font-bold">صورة لكل شريحة (بدل الإيموجي)</div>
+            ${Object.keys(SLIDE_LBL).map(k => `<div class="flex items-center gap-1.5"><span class="text-[11px] text-white w-28 shrink-0 truncate">${esc(SLIDE_LBL[k])}</span>${inp('rcA-sl-' + k, (R.slides || {})[k], 'رابط الصورة')}</div>`).join('')}
+            <button onclick="rcAdminSave()" class="btn-gold py-2 rounded text-black font-black text-xs mt-1">حفظ إعدادات الملخص</button>`;
+    }
+    window.rcAdminSave = () => {
+        if (!isAdminUser()) return;
+        const v = (id) => { const x = el(id); return x ? x.value.trim() : ''; };
+        const pick = (keys, pre) => { const o = {}; keys.forEach(k => { if (v(pre + k)) o[k] = v(pre + k); }); return Object.keys(o).length ? o : null; };
+        set(ref(db, 'settings/recap'), {
+            price: Number(v('rcA-price')) > 0 ? Number(v('rcA-price')) : 100,
+            bg: pick(Object.keys(TH), 'rcA-bg-'), char: pick(Object.keys(TH), 'rcA-ch-'), slides: pick(Object.keys(SLIDE_LBL), 'rcA-sl-')
+        }).then(() => showToast('تم حفظ إعدادات الملخص!')).catch(() => showToast('حدث خطأ أثناء الحفظ.', 'error'));
+    };
+
+    const prevSwitch = window.switchTab;
+    window.switchTab = function (t) {
+        prevSwitch(t);
+        if (t === 'admin' && isAdminUser()) setTimeout(() => { renderIconsAdmin(); renderRecapAdmin(); }, 60);
+    };
+})();
+/* ===== END SAVO PATCH v4 ===== */
+
 
 
 renderAnnouncement();
