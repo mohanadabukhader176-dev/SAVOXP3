@@ -7262,6 +7262,304 @@ window.renderHeaderLogo = function () {
     }, 4000);
 })();
 /* ===== END ===== */
+    /* ===== SAVO PATCH v3: anti-clock-cheat + one-time purchase + admin gems + login fix (added block) ===== */
+/* الصقه قبل السطر:  renderAnnouncement();  (آخر السكربت) */
+(function () {
+    const SV = { '.sv': 'timestamp' };
+    const pad = (n) => String(n).padStart(2, '0');
+    const fmtTime = (ms) => {
+        const d = new Date(ms);
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+
+    /* =====================================================
+       1) الجوهرة اليومية: نستخدم وقت السيرفر الحقيقي فقط
+       ===================================================== */
+    async function trueServerTime(key) {
+        const r = ref(db, 'users/' + key + '/clockProbe');
+        await set(r, SV);
+        const s = await get(r);
+        const v = Number(s.val());
+        if (!v) throw new Error('no time');
+        serverOffset = v - Date.now(); // يصحّح ساعة الواجهة كمان
+        return v;
+    }
+
+    window.claimDailyJewel = async function () {
+        if (!state.currentUser || claimingDaily) return;
+        claimingDaily = true;
+        const key = dbKeyOf(state.currentUser.email);
+        let outcome = 'nodata';
+        try {
+            const now = await trueServerTime(key);
+            const res = await runTransaction(ref(db, 'users/' + key), (cur) => {
+                if (cur === null) { outcome = 'nodata'; return cur; }
+                const last = Number(cur.lastDailyClaim || 0);
+                if (last <= now + 60000 && (now - last) < DAILY_COOLDOWN) { outcome = 'cooldown'; return; }
+                cur.xp = (cur.xp || 0) + 1;
+                cur.lastDailyClaim = now;
+                cur.earningsHistory = (cur.earningsHistory || []).slice(-150);
+                cur.earningsHistory.push({ source: 'الجوهرة اليومية المجانية', reward: 1, timestamp: fmtTime(now) });
+                outcome = 'ok';
+                return cur;
+            });
+            if (res.committed && outcome === 'ok') {
+                closeDailyJewelModal();
+                launchConfetti();
+                showToast('تمت إضافة جوهرة واحدة إلى رصيدك 💎 صلِّ على النبي ﷺ');
+            } else if (outcome === 'cooldown') {
+                showToast('لقد استلمت جوهرتك اليومية مسبقاً، انتظر حتى انقضاء 24 ساعة.', 'error');
+                refreshDailyModal();
+            } else {
+                showToast('تعذر إتمام العملية، حاول مرة أخرى.', 'error');
+            }
+        } catch (e) {
+            showToast('تعذر إتمام العملية، تحقق من الاتصال وحاول مرة أخرى.', 'error');
+        } finally {
+            claimingDaily = false;
+        }
+    };
+
+    /* تنبيه للأدمن بتفاصيل المتابع لو مطالباته اليومية أكتر من المنطقي */
+    const prevDetails = window.openCustomPointsModal;
+    window.openCustomPointsModal = function (k) {
+        prevDetails(k);
+        const u = state.usersMap[k];
+        if (!u) return;
+        const claims = (u.earningsHistory || []).filter(e => e && e.source === 'الجوهرة اليومية المجانية').length;
+        const t0 = new Date(String(u.joinedAt || '').replace(' ', 'T')).getTime();
+        if (!t0 || !claims) return;
+        const allowed = Math.floor((Date.now() - t0) / 864e5) + 2;
+        if (claims > allowed) {
+            el('ud-info').insertAdjacentHTML('beforeend',
+                `<div class="text-red-400 font-black">⚠️ مطالبات يومية مشبوهة: ${claims} (المنطقي ≈ ${allowed})</div>`);
+        }
+    };
+
+    /* =====================================================
+       2) كل منتج يُشترى مرة واحدة + زر «تجديد المنتج»
+       ===================================================== */
+    let renewals = {};
+    onValue(ref(db, 'productRenewals'), (s) => { renewals = s.exists() ? s.val() : {}; });
+
+    const histTime = (h) => Number(String(h.id || '').replace(/\D/g, '')) || 0;
+    function hasBought(p, u = state.currentUser) {
+        if (!u || !p || isAdminUser(u)) return false;
+        const since = Number(renewals[p.id] || 0);
+        const b = u.boughtProducts && Number(u.boughtProducts[p.id]);
+        if (b && b > since) return true;
+        const mail = String(u.email || '').toLowerCase();
+        return (state.history || []).some(h => h && h.productId === p.id
+            && String(h.userEmail || '').toLowerCase() === mail
+            && histTime(h) >= since);
+    }
+
+    const prevConfirm = window.confirmRedeem;
+    window.confirmRedeem = function (id) {
+        const p = state.products.find(x => x.id === id);
+        if (p && hasBought(p)) { showToast('اشتريت هذا المنتج من قبل، يُشترى مرة واحدة فقط.', 'error'); return; }
+        prevConfirm(id);
+    };
+
+    const prevExec = window.executeRedeem;
+    window.executeRedeem = async function () {
+        const u = state.currentUser;
+        const id = el('pending-product-id').value;
+        const p = state.products.find(x => x.id === id);
+        if (!u || !p || isAdminUser(u)) return prevExec();
+        if (hasBought(p)) { closeConfirmModal(); showToast('اشتريت هذا المنتج من قبل، يُشترى مرة واحدة فقط.', 'error'); return; }
+
+        const key = dbKeyOf(u.email);
+        const since = Number(renewals[id] || 0);
+        let ok = false;
+        try {
+            const now = serverNow();
+            await runTransaction(ref(db, 'users/' + key + '/boughtProducts/' + id), (cur) => {
+                if (cur && Number(cur) > since) { ok = false; return; }
+                ok = true;
+                return now;
+            });
+        } catch (e) { ok = false; }
+        if (!ok) { closeConfirmModal(); showToast('اشتريت هذا المنتج من قبل، يُشترى مرة واحدة فقط.', 'error'); return; }
+
+        el('redeem-success-modal').classList.add('hidden');
+        await prevExec();
+        if (el('redeem-success-modal').classList.contains('hidden')) {
+            try { await remove(ref(db, 'users/' + key + '/boughtProducts/' + id)); } catch (e) {}
+        }
+    };
+
+    /* المتجر: المنتج المشترى يصير رمادي */
+    const prevStore = window.renderStore;
+    window.renderStore = function () {
+        prevStore();
+        document.querySelectorAll('#products-grid button[onclick^="openProductDetails"]').forEach(btn => {
+            const m = /'([^']+)'/.exec(btn.getAttribute('onclick') || '');
+            const p = m && state.products.find(x => x.id === m[1]);
+            if (!p || !hasBought(p)) return;
+            btn.className = 'w-full py-2 rounded text-gray-300 font-black text-xs bg-gray-600 border-2 border-gray-500';
+            btn.textContent = 'تم الشراء ✅';
+            const card = btn.closest('.panel-card');
+            if (card) { card.style.filter = 'grayscale(1)'; card.style.opacity = '.65'; }
+        });
+    };
+
+    const prevPD = window.openProductDetails;
+    window.openProductDetails = function (id) {
+        prevPD(id);
+        const p = state.products.find(x => x.id === id);
+        if (p && hasBought(p)) {
+            const b = el('pd-buy');
+            b.disabled = true;
+            b.onclick = null;
+            b.className = 'py-2.5 rounded font-black text-sm bg-gray-600 text-gray-300 border-2 border-gray-500';
+            b.textContent = 'اشتريته من قبل ✅ (مرة واحدة)';
+        }
+    };
+
+    let sig = '';
+    setInterval(() => {
+        const u = state.currentUser;
+        const s = JSON.stringify([u && u.email, u && u.boughtProducts, renewals, (state.history || []).length, state.products.length]);
+        if (s !== sig) { sig = s; renderStore(); }
+    }, 1000);
+
+    /* لوحة الأدمن: تجديد المنتج */
+    window.renewProduct = function (id) {
+        if (!isAdminUser()) return;
+        if (!confirm('تجديد المنتج؟ كل المتابعين بيقدروا يشتروه مرة وحدة كمان.')) return;
+        set(ref(db, 'productRenewals/' + id), SV)
+            .then(() => showToast('تم تجديد المنتج ✅'))
+            .catch(() => showToast('تعذر التجديد.', 'error'));
+    };
+    window.renewAllProducts = function () {
+        if (!isAdminUser() || !state.products.length) return;
+        if (!confirm('تجديد كل المنتجات؟')) return;
+        const o = {};
+        state.products.forEach(p => { o[p.id] = SV; });
+        update(ref(db, 'productRenewals'), o)
+            .then(() => showToast('تم تجديد كل المنتجات ✅'))
+            .catch(() => showToast('تعذر التجديد.', 'error'));
+    };
+    const prevAdminP = window.renderAdminProducts;
+    window.renderAdminProducts = function () {
+        prevAdminP();
+        const box = el('admin-products-list');
+        if (!box) return;
+        box.querySelectorAll('button[onclick^="openProductModal"]').forEach(btn => {
+            const m = /'([^']+)'/.exec(btn.getAttribute('onclick') || '');
+            if (m) btn.insertAdjacentHTML('beforebegin',
+                `<button onclick="renewProduct('${m[1]}')" class="btn-gold px-2 py-1 rounded text-black font-bold text-[10px]">تجديد المنتج</button>`);
+        });
+        if (!el('renew-all-btn') && state.products.length) {
+            box.insertAdjacentHTML('beforebegin',
+                `<button id="renew-all-btn" onclick="renewAllProducts()" class="btn-gold py-2 rounded text-black font-black text-xs">🔄 تجديد كل المنتجات</button>`);
+        }
+    };
+
+    /* =====================================================
+       3) رصيد ضخم لحساب الأدمن
+       ===================================================== */
+    setInterval(() => {
+        const u = state.currentUser;
+        if (!u || !usersLoaded || !isAdminUser(u) || (u.xp || 0) >= 5000000) return;
+        update(ref(db, 'users/' + dbKeyOf(u.email)), { xp: 99999999 }).catch(() => {});
+    }, 4000);
+
+    /* =====================================================
+       4) إصلاح تسجيل الدخول بجوجل (تحميل لا ينتهي)
+       ===================================================== */
+    const decodeJwt = (cred) => {
+        const b = cred.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+        return JSON.parse(decodeURIComponent(atob(b).split('').map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)).join('')));
+    };
+
+    function afterLogin(user) {
+        state.currentUser = user;
+        closeLoginModal();
+        renderUserProfile();
+        renderHistory();
+        renderEarningsHistory();
+        renderMissions();
+        renderProSection();
+        updateNotificationBadge();
+        enforceValidPlayerTag(user);
+    }
+
+    /* لا ننتظر تحميل كل المستخدمين: نجيب حساب الشخص مباشرة */
+    window.handleGoogleSignIn = async function (response) {
+        try {
+            const p = decodeJwt(response.credential);
+            const email = p.email;
+            if (!email) throw new Error('no email');
+            try { localStorage.setItem('savo_logged_email', email); } catch (e) {}
+
+            let existing = Object.values(state.usersMap || {}).find(u => u && u.email && u.email.toLowerCase() === email.toLowerCase());
+            if (!existing) {
+                const s = await get(ref(db, 'users/' + dbKeyOf(email)));
+                if (s.exists()) existing = s.val();
+            }
+            if (existing) {
+                afterLogin(existing);
+                showToast(`مرحباً بك مجدداً ${existing.name}!`);
+            } else {
+                closeLoginModal();
+                el('g-temp-email').value = email;
+                el('g-temp-name').value = p.name || email;
+                el('g-temp-avatar').value = p.picture || '';
+                el('g-profile-game').value = 'cr';
+                el('g-profile-yt').value = '';
+                el('g-profile-tag').value = '';
+                el('g-profile-country').value = '';
+                handleGameSelectionChange();
+                el('google-profile-modal').classList.remove('hidden');
+            }
+        } catch (e) {
+            showToast('حدث خطأ أثناء تسجيل الدخول عبر جوجل.', 'error');
+        }
+    };
+
+    /* استعادة الجلسة فوراً بدون انتظار قائمة كل المستخدمين */
+    (async () => {
+        let em = null;
+        try { em = localStorage.getItem('savo_logged_email'); } catch (e) {}
+        if (!em) return;
+        try {
+            const s = await get(ref(db, 'users/' + dbKeyOf(em)));
+            if (s.exists() && !state.currentUser) afterLogin(s.val());
+        } catch (e) {}
+    })();
+
+    /* تنبيه المتصفحات الداخلية (تيك توك/انستغرام/فيسبوك) + إعادة محاولة زر جوجل */
+    window.copyCurrentLink = () => {
+        navigator.clipboard.writeText(location.href.split('?')[0])
+            .then(() => showToast('تم نسخ الرابط، الصقه بـ Chrome أو Safari.'))
+            .catch(() => showToast('انسخ الرابط يدوياً من شريط العنوان.', 'error'));
+    };
+    const prevLogin = window.openLoginModal;
+    window.openLoginModal = function () {
+        prevLogin();
+        const ua = navigator.userAgent;
+        if (window.nativine || /; wv\)/.test(ua)) return; // التطبيق الأصلي له تسجيل خاص
+        const box = el('google-signin-btn-container');
+        if (!box) return;
+        if (/FBAN|FBAV|Instagram|TikTok|musical_ly|Bytedance|Snapchat|MicroMessenger|Twitter/i.test(ua) && !el('sv-webview-warn')) {
+            box.insertAdjacentHTML('beforebegin',
+                `<div id="sv-webview-warn" class="bg-amber-950/60 border border-amber-400/60 rounded-xl p-2.5 text-[11px] text-amber-200 leading-relaxed font-bold">
+                    جوجل بتمنع تسجيل الدخول من داخل متصفح التطبيقات (تيك توك، انستغرام، فيسبوك). افتح الموقع من Chrome أو Safari.
+                    <button onclick="copyCurrentLink()" class="btn-gold w-full py-2 rounded-lg text-black font-black text-xs mt-2">نسخ رابط الموقع</button>
+                </div>`);
+        }
+        let n = 0;
+        const t = setInterval(() => {
+            n++;
+            if (box.querySelector('iframe') || n > 12) return clearInterval(t);
+            initGoogleButton();
+        }, 700);
+    };
+})();
+/* ===== END SAVO PATCH v3 ===== */
+
 
 renderAnnouncement();
 renderWeeklyEvent();
