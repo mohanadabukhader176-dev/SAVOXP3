@@ -8142,6 +8142,247 @@ Shelly=شيلي|Colt=كولت|Bull=بول|Brock=بروك|Rico=ريكو|Spike=س�
     };
 })();
 /* ===== END SAVO PATCH v4 ===== */
+/* ===== SAVO PATCH v5: free recap + Hay Day page + purchase fixes ===== */
+(function () {
+    /* ===== 1) الملخص السنوي مجاني ===== */
+    const prevRecap = window.recapOpen;
+    window.recapOpen = function (g) {
+        const u = state.currentUser;
+        if (u) u.recapOwned = Object.assign({}, u.recapOwned, { [g + '_2026']: 1 });
+        return prevRecap(g);
+    };
+    const recapBox = el('sv-recap');
+    const freeBadge = () => {
+        const s = recapBox.querySelector('button > span:last-child');
+        if (!s) return;
+        s.className = 'shrink-0 rounded-full px-3 py-1.5 text-xs font-black bg-emerald-500 text-black';
+        s.textContent = 'مجاني ▶';
+    };
+    new MutationObserver(freeBadge).observe(recapBox, { childList: true });
+    freeBadge();
+
+    /* ===== 2) صفحة هاي داي مثل باقي الألعاب (PRO) ===== */
+    const css = document.createElement('style');
+    css.textContent = `
+    body.sv-hdp #sv-acc, body.sv-hdp #sv-hdcard, body.sv-hdp #pro-content { display: none !important; }
+    body.sv-hdp:not(.sv-hdp-ideas) #sv-hd { display: none !important; }`;
+    document.head.appendChild(css);
+    el('sv-hd').insertAdjacentHTML('beforebegin', '<div id="sv-hdpro" class="flex flex-col gap-3"></div>');
+
+    let tab = 'ov', query = '', last = '';
+
+    const farms = () => Object.values(state.usersMap || {})
+        .filter(u => u && u.hayday && u.hayday.name && !u.ban && !isAdminUser(u))
+        .map(u => u.hayday);
+    const tile = (label, value) => `<div class="sv-t"><small>${label}</small><b dir="auto">${esc(value)}</b></div>`;
+    const header = (h) => `<div class="sv-c"><div class="flex justify-between gap-2">
+        <div class="min-w-0">
+            <div class="font-black text-lg text-white" dir="auto">${esc(h.name)} ⭐</div>
+            <div class="text-xs text-supercellBlue" dir="ltr">${esc(h.tag || '')}</div>
+            <div class="text-xs text-gray-300 mt-1">${h.hood ? 'الحي: ' + esc(h.hood) : 'بدون حي'}</div>
+        </div>
+        <div class="text-left"><div class="font-black text-xl text-supercellGold">🌾 ${esc(h.level || '-')}</div><div class="text-xs text-white">المستوى</div></div>
+    </div></div>`;
+    const list = (title, items) => `<div class="sv-c"><h5 class="font-black text-sm text-supercellGold">${title} (${items.length})</h5>
+        ${items.slice().sort((a, b) => b.level - a.level).map((f, i) => `<div class="flex justify-between gap-2 text-xs text-white border-b border-white/10 pb-1.5">
+            <span dir="auto">${i + 1}. ${esc(f.name)}</span><span>المستوى ${esc(f.level)}</span></div>`).join('')}</div>`;
+
+    function overview(h) {
+        const all = farms();
+        const lower = all.filter(f => Number(f.level) < Number(h.level)).length;
+        const pct = all.length > 1 ? Math.min(100, lower / (all.length - 1) * 100) : 0;
+        const len = 2 * Math.PI * 60;
+        const ring = all.length > 1 ? `<div class="sv-c">
+            <div class="relative mx-auto" style="width:140px;height:140px">
+                <svg class="sv-ring" viewBox="0 0 140 140">
+                    <circle cx="70" cy="70" r="60" stroke="rgba(244,63,94,.45)"/>
+                    <circle class="fg" cx="70" cy="70" r="60" stroke-dasharray="${len}" stroke-dashoffset="${len * (1 - pct / 100)}"/>
+                </svg>
+                <div class="absolute inset-0 flex flex-col items-center justify-center">
+                    <span class="font-black text-2xl text-white">${Math.round(pct)}%</span>
+                    <span class="text-[11px] text-gray-300">متقدم على</span>
+                </div>
+            </div>
+            <div class="text-center text-xs text-gray-200">من مزارع الموقع حسب المستوى</div></div>` : '';
+        return header(h) + ring + `<div class="sv-c"><div class="grid grid-cols-2 gap-2">
+            ${tile('المستوى', h.level || '-')}${tile('الحي', h.hood || '-')}
+            ${tile('التاغ', h.tag || '-')}${tile('مزارع مسجلة بالموقع', all.length)}
+        </div></div>
+        <button onclick="hdEditOpen()" class="btn-gold py-2.5 rounded-xl text-black font-black text-xs">تعديل بيانات المزرعة</button>`;
+    }
+
+    function draw() {
+        const u = state.currentUser, box = el('sv-hdpro');
+        const on = !!u && (state.accGame || u.game || 'cr') === 'hd' && hasProAccess(u);
+        document.body.classList.toggle('sv-hdp', on);
+        document.body.classList.toggle('sv-hdp-ideas', on && tab === 'ideas');
+        if (!on) { if (last) box.innerHTML = last = ''; return; }
+
+        const h = u.hayday;
+        const chips = GAMES.map(c => `<button onclick="accPick('${c.id}')" class="flex flex-col items-center py-2 rounded-xl border-2 font-black ${c.id === 'hd' ? 'bg-supercellGold text-black border-yellow-200' : 'bg-black/40 text-gray-200 border-supercellCardBorder'}"><span class="h-7 flex items-center text-xl">${gameIconHtml(c, 'w-7 h-7')}</span><span class="text-[10px]">${c.short}</span></button>`).join('');
+        const tabs = [['ov', 'الإحصائيات'], ['hood', 'الحي'], ['ideas', 'أفكار التزيين']]
+            .map(([id, label]) => `<button class="sv-b ${tab === id ? 'on' : ''}" onclick="hdpTab('${id}')">${label}</button>`).join('');
+
+        let body = '';
+        if (query) {
+            const found = farms().find(f => normalizeTag(f.tag) === query);
+            body = `<button class="text-xs text-supercellBlue underline" onclick="hdpHome()">↩ رجوع لمزرعتي</button>`
+                + (found ? header(found) : '<div class="sv-c text-center text-xs text-red-300">ما في مزرعة مسجلة بالموقع بهالتاغ.</div>');
+        } else if (tab !== 'ideas') {
+            if (!h) body = '<div class="sv-c text-center text-xs text-white">سجّل مزرعتك لتشوف تفاصيلها.<button onclick="hdEditOpen()" class="btn-gold py-2.5 rounded-xl text-black font-black">سجّل مزرعتي</button></div>';
+            else if (tab === 'ov') body = overview(h);
+            else body = h.hood
+                ? list('مزارع حي ' + esc(h.hood), farms().filter(f => String(f.hood || '').trim() === String(h.hood).trim()))
+                : '<div class="sv-c text-center text-xs text-gray-300">ضيف اسم الحي من تعديل بيانات المزرعة.</div>';
+        }
+
+        const html = `<div class="grid grid-cols-4 gap-2">${chips}</div>
+            <div class="flex gap-2"><input id="hdp-q" dir="ltr" class="sv-in" placeholder="ابحث عن مزرعة بالتاغ #ABC123"><button class="btn-blue px-4 rounded-xl text-black font-black text-xs" onclick="hdpSearch()">بحث</button></div>
+            <div class="flex gap-2 overflow-x-auto pb-1">${tabs}</div>${body}`;
+        if (html !== last) {
+            const typed = el('hdp-q') ? el('hdp-q').value : '';
+            box.innerHTML = last = html;
+            el('hdp-q').value = typed;
+        }
+    }
+    window.hdpTab = (t) => { tab = t; query = ''; draw(); };
+    window.hdpHome = () => { query = ''; tab = 'ov'; draw(); };
+    window.hdpSearch = () => {
+        const t = normalizeTag(el('hdp-q').value);
+        if (!t) { showToast('اكتب التاغ أولاً.', 'error'); return; }
+        query = t;
+        tab = 'ov';
+        draw();
+    };
+    const prevPick = window.accPick;
+    window.accPick = (g) => { prevPick(g); tab = 'ov'; query = ''; draw(); };
+    setInterval(draw, 1000);
+    draw();
+
+    /* ===== 3) إصلاح الشراء: الكود ما بيضيع إذا الرصيد ما كفى ===== */
+    let renewals = {};
+    onValue(ref(db, 'productRenewals'), (s) => { renewals = s.val() || {}; });
+    let buying = false;
+
+    window.executeRedeem = async function () {
+        const u = state.currentUser;
+        const id = el('pending-product-id').value;
+        const p = state.products.find(x => x.id === id);
+        closeConfirmModal();
+        if (buying || !u || !p) return;
+        buying = true;
+
+        const admin = isAdminUser(u);
+        const since = Number(renewals[id] || 0);
+        const price = Number(p.price) || 0;
+        const mail = u.email.toLowerCase();
+        const userRef = ref(db, 'users/' + dbKeyOf(u.email));
+        let out = 'error', paid = false, link = null;
+
+        const refund = () => runTransaction(userRef, (cur) => {
+            if (!cur) return cur;
+            cur.xp = (cur.xp || 0) + price;
+            if (cur.boughtProducts) delete cur.boughtProducts[id];
+            return cur;
+        });
+
+        try {
+            const inHistory = (state.history || []).some(h => h && h.productId === id
+                && String(h.userEmail || '').toLowerCase() === mail
+                && (Number(String(h.id || '').replace(/\D/g, '')) || 0) >= since);
+            if (!admin && inHistory) { showToast('اشتريت هذا المنتج من قبل.', 'error'); return; }
+
+            /* أولاً: خصم الجواهر */
+            const pay = await runTransaction(userRef, (cur) => {
+                out = 'error';
+                if (!cur) return cur;
+                if (!admin && Number((cur.boughtProducts || {})[id] || 0) > since) { out = 'bought'; return; }
+                if ((cur.xp || 0) < price) { out = 'poor'; return; }
+                cur.xp = (cur.xp || 0) - price;
+                if (!admin) {
+                    cur.boughtProducts = cur.boughtProducts || {};
+                    cur.boughtProducts[id] = serverNow();
+                }
+                out = 'ok';
+                return cur;
+            });
+            paid = pay.committed && out === 'ok';
+            if (!paid) {
+                showToast(out === 'poor' ? 'رصيدك لا يكفي.' : out === 'bought' ? 'اشتريت هذا المنتج من قبل.' : 'تعذر إتمام الشراء.', 'error');
+                return;
+            }
+
+            /* ثانياً: سحب الكود من المخزون */
+            const taken = await runTransaction(ref(db, 'products/' + id), (cur) => {
+                link = null;
+                if (!cur) return cur;
+                const links = Object.values(cur.links || {});
+                if (!links.length) return;
+                link = links.shift();
+                cur.links = links;
+                return cur;
+            });
+            if (!taken.committed || !link) {
+                link = null;
+                await refund();
+                showToast('نفذ المخزون، ورجعت جواهرك.', 'error');
+                return;
+            }
+
+            launchConfetti();
+            el('redeem-success-desc').innerText = `تم خصم ${price} جوهرة وحصولك على "${p.name}" بنجاح.`;
+            el('redeem-link-output').value = link;
+            el('redeem-open-link-btn').href = safeUrl(link);
+            el('redeem-success-modal').classList.remove('hidden');
+
+            const d = new Date(), z = (n) => String(n).padStart(2, '0');
+            const hid = 'hist_' + Date.now();
+            await set(ref(db, 'history/' + hid), {
+                id: hid, userEmail: u.email, userTag: u.tag || '', userName: u.name || '',
+                productId: id, productName: p.name, xpSpent: price, assignedLink: link,
+                timestamp: `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`
+            });
+        } catch (e) {
+            if (paid && !link) { try { await refund(); } catch (x) {} }
+            showToast('حدث خطأ أثناء الشراء، تحقق من السجل ورصيدك.', 'error');
+        } finally {
+            buying = false;
+        }
+    };
+
+    /* ===== 4) تعديل المنتج ما بيرجّع كود انباع أثناء التعديل ===== */
+    let openedLinks = [];
+    const prevOpenProduct = window.openProductModal;
+    window.openProductModal = function (productId = null) {
+        prevOpenProduct(productId);
+        openedLinks = el('prod-links').value.split('\n').map(l => l.trim()).filter(Boolean);
+    };
+    window.saveProduct = async function () {
+        const editId = el('edit-product-id').value.trim();
+        const name = el('prod-name').value.trim();
+        const desc = el('prod-desc').value.trim();
+        const price = Number(el('prod-price').value);
+        if (!name || !desc || !(price > 0)) { showToast('يرجى إدخال الاسم والوصف والسعر الصحيح.', 'error'); return; }
+        const id = editId || ('prod_' + Date.now());
+        const typed = el('prod-links').value.split('\n').map(l => l.trim()).filter(Boolean);
+        const data = {
+            id, name, desc, price,
+            game: el('prod-game').value || '',
+            image: el('prod-img').value.trim() || 'https://placehold.co/150x150/2B1055/FFD700?text=Reward',
+            videoUrl: el('prod-video').value.trim()
+        };
+        try {
+            await runTransaction(ref(db, 'products/' + id), (cur) => {
+                const now = Object.values((cur && cur.links) || {});
+                const sold = new Set(editId && cur ? openedLinks.filter(l => !now.includes(l)) : []);
+                return { ...data, links: typed.filter(l => !sold.has(l)) };
+            });
+            closeProductModal();
+            showToast('تم حفظ المنتج بنجاح!');
+        } catch (e) { showToast('حدث خطأ أثناء الحفظ.', 'error'); }
+    };
+})();
+/* ===== END SAVO PATCH v5 ===== */
 
 
 
