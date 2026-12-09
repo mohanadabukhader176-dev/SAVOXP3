@@ -1205,70 +1205,20 @@
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, get, onValue, update, remove, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-const API = 'api.php';
-const db = {};
-const ref = (_db, path) => ({ path: String(path).replace(/^\/+|\/+$/g, '') });
-const snap = (v) => ({ val: () => v ?? null, exists: () => v != null });
 
-async function api(body) {
-  const r = await fetch(API, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...body, email: localStorage.getItem('savo_logged_email') || '' })
-  });
-  if (!r.ok) throw new Error('api ' + r.status);
-  return r.json();
-}
-const read = async (path) =>
-  (await fetch(`${API}?path=${encodeURIComponent(path)}`)).json(); // {value, etag}
-
-/* ---- القراءة وتحديث الصفحة (polling) ---- */
-const subs = new Map(); // path -> {cbs:Set, last:string}
-async function poll(path) {
-  const s = subs.get(path);
-  if (!s) return;
-  try {
-    let v;
-    if (path === '.info/serverTimeOffset') {
-      const t = await (await fetch(`${API}?time=1`)).json();
-      v = t.time - Date.now();
-    } else {
-      v = (await read(path)).value;
-    }
-    const str = JSON.stringify(v ?? null);
-    if (str !== s.last) { s.last = str; s.cbs.forEach(cb => cb(snap(v))); }
-  } catch (e) {}
-}
-const pollAll = () => subs.forEach((_, p) => poll(p));
-setInterval(pollAll, 4000);
-
-const onValue = (r, cb) => {
-  if (!subs.has(r.path)) subs.set(r.path, { cbs: new Set(), last: undefined });
-  subs.get(r.path).cbs.add(cb);
-  poll(r.path);
-  return () => subs.get(r.path)?.cbs.delete(cb);
+const firebaseConfig = {
+    apiKey: "AIzaSyBbd45fxCNgCqIaTdBr7-k0lALPTr-VZDg",
+    authDomain: "savo-xp-ba680.firebaseapp.com",
+    databaseURL: "https://savo-xp-ba680-default-rtdb.firebaseio.com",
+    projectId: "savo-xp-ba680",
+    storageBucket: "savo-xp-ba680.firebasestorage.app",
+    messagingSenderId: "617365195599",
+    appId: "1:617365195599:web:37928f93ef8126a726d33a",
+    measurementId: "G-71MKEE2Y9L"
 };
-const get = async (r) => snap((await read(r.path)).value);
 
-/* ---- الكتابة ---- */
-const afterWrite = (res) => { pollAll(); return res; };
-const set    = (r, data)  => api({ action: 'set',    path: r.path, data }).then(afterWrite);
-const update = (r, patch) => api({ action: 'update', path: r.path, data: patch }).then(afterWrite);
-const remove = (r)        => api({ action: 'remove', path: r.path }).then(afterWrite);
-
-/* runTransaction: قراءة + تعديل محلي + كتابة مشروطة بـ etag مع إعادة المحاولة */
-async function runTransaction(r, fn) {
-  for (let i = 0; i < 6; i++) {
-    const { value, etag } = await read(r.path);
-    const cur = value ?? null;
-    const next = fn(structuredClone(cur));
-    if (next === undefined) return { committed: false, snapshot: snap(cur) };
-    const res = await api({ action: 'set', path: r.path, data: next, etag });
-    if (res.ok) { pollAll(); return { committed: true, snapshot: snap(next) }; }
-    if (!res.conflict) throw new Error('write failed');
-  }
-  throw new Error('too many conflicts');
-}
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
 const _si = window.setInterval.bind(window);
 window.setInterval = (f, t, ...a) => _si(() => { if (!document.hidden) f(...a); }, t >= 1200 && t <= 2500 ? 3000 : t);
 // Strictly restricted to Mohanad's Admin accounts
